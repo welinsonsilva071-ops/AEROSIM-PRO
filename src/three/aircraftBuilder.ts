@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import type { AircraftSpec } from '../types/sim';
 import {
+  createAircraftSkinMaps,
   createCockpitInstrumentCanvas,
   createFuselageTexture,
   createTailFinTexture,
+  createWingSurfaceTexture,
 } from './proceduralTextures';
 
 export interface Interactive3DSwitch {
@@ -65,7 +67,7 @@ function createLoftedAirfoilGeometry(
   camberFactor = 0.032,
   mirrorSide: 1 | -1 = 1
 ): THREE.BufferGeometry {
-  const halfPts = 10;
+  const halfPts = 12;
   const ringCount = halfPts * 2;
   const positions: number[] = [];
   const uvs: number[] = [];
@@ -149,31 +151,26 @@ function createLoftedAirfoilGeometry(
   return geo;
 }
 
-function normalizeFuselageUVs(geo: THREE.BufferGeometry) {
-  const pos = geo.attributes.position as THREE.BufferAttribute;
-  const uv = geo.attributes.uv as THREE.BufferAttribute;
-  let minZ = Infinity;
-  let maxZ = -Infinity;
-  for (let i = 0; i < pos.count; i++) {
-    const z = pos.getZ(i);
-    if (z < minZ) minZ = z;
-    if (z > maxZ) maxZ = z;
-  }
-  const span = Math.max(0.01, maxZ - minZ);
-  for (let i = 0; i < pos.count; i++) {
-    uv.setY(i, (pos.getZ(i) - minZ) / span);
-  }
-  uv.needsUpdate = true;
-}
-
-function createB747SculptedFuselage(fuseLen: number, fuseRadius: number): THREE.BufferGeometry {
-  const zStations = 44;
-  const segs = 36;
+function createSculptedFuselage(
+  aircraftId: string,
+  fuseLen: number,
+  fuseRadius: number
+): THREE.BufferGeometry {
+  const zStations = 56;
+  const segs = 44;
   const positions: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
 
-  const minZ = -fuseLen * 0.52;
+  const isC172 = aircraftId === 'C172';
+  const isTucano = aircraftId === 'TUCANO';
+  const isGripen = aircraftId === 'GRIPEN';
+  const isB747 = aircraftId === 'B747';
+  const isPhenom = aircraftId === 'PHENOM300';
+  const isG650 = aircraftId === 'G650';
+  const isKc390 = aircraftId === 'KC390';
+
+  const minZ = -fuseLen * (isGripen || isTucano || isPhenom || isG650 ? 0.55 : 0.52);
   const maxZ = fuseLen * 0.54;
 
   const smoothstep = (edge0: number, edge1: number, x: number) => {
@@ -186,21 +183,109 @@ function createB747SculptedFuselage(fuseLen: number, fuseRadius: number): THREE.
     const z = minZ + t * (maxZ - minZ);
 
     let rx = fuseRadius;
-    if (t < 0.165) {
-      const nt = t / 0.165;
-      rx = fuseRadius * Math.pow(Math.sin(nt * (Math.PI / 2)), 0.72);
-    } else if (t > 0.68) {
-      const tt = (t - 0.68) / 0.32;
-      rx = fuseRadius * (1 - Math.pow(tt, 1.32) * 0.96);
+    let ry = fuseRadius * 1.03;
+    let centerOffsetY = 0;
+    let humpLift = 0;
+    let browFlatten = 0;
+    let chineFactor = 0;
+    let boxSquarish = 0;
+
+    if (isC172) {
+      // Authentic Cessna 172 stepped nose cowling -> windshield -> flat-topped cabin -> tapered tailcone
+      if (t < 0.05) {
+        rx = fuseRadius * THREE.MathUtils.lerp(0.28, 0.72, t / 0.05);
+        ry = fuseRadius * THREE.MathUtils.lerp(0.28, 0.74, t / 0.05);
+        centerOffsetY = -0.05;
+      } else if (t < 0.24) {
+        const nt = (t - 0.05) / 0.19;
+        rx = fuseRadius * THREE.MathUtils.lerp(0.72, 0.88, nt);
+        ry = fuseRadius * THREE.MathUtils.lerp(0.74, 0.86, nt);
+        centerOffsetY = -0.08;
+      } else if (t < 0.34) {
+        const ct = smoothstep(0.24, 0.34, t);
+        rx = fuseRadius * THREE.MathUtils.lerp(0.88, 1.04, ct);
+        ry = fuseRadius * THREE.MathUtils.lerp(0.86, 1.08, ct);
+        centerOffsetY = THREE.MathUtils.lerp(-0.08, 0.02, ct);
+      } else if (t < 0.56) {
+        rx = fuseRadius * 1.04;
+        ry = fuseRadius * 1.08;
+        centerOffsetY = 0.02;
+        boxSquarish = 0.22;
+      } else {
+        const tt = (t - 0.56) / 0.44;
+        rx = fuseRadius * (1.04 - Math.pow(tt, 1.05) * 0.94);
+        ry = fuseRadius * (1.08 - Math.pow(tt, 1.15) * 0.92);
+        centerOffsetY = THREE.MathUtils.lerp(0.02, 0.14, tt);
+      }
+      boxSquarish = Math.max(boxSquarish, 0.12);
+    } else if (isTucano) {
+      // A-29 Super Tucano: slim inline turboprop nose, chin scoop, tandem raised cockpit sill
+      if (t < 0.28) {
+        const nt = t / 0.28;
+        rx = fuseRadius * Math.pow(Math.sin(nt * (Math.PI / 2)), 0.78);
+        ry = rx * 1.12;
+        centerOffsetY = -0.06 * (1 - nt);
+      } else if (t < 0.62) {
+        rx = fuseRadius;
+        ry = fuseRadius * 1.1;
+      } else {
+        const tt = (t - 0.62) / 0.38;
+        rx = fuseRadius * (1 - Math.pow(tt, 1.2) * 0.86);
+        ry = rx * 1.1;
+      }
+    } else if (isGripen) {
+      // F-39E Gripen: needle nose -> chined LEX strakes -> supersonic body -> afterburner bay
+      if (t < 0.26) {
+        const nt = t / 0.26;
+        rx = fuseRadius * Math.pow(nt, 0.72);
+        ry = rx * 0.86;
+      } else if (t < 0.74) {
+        rx = fuseRadius * (1.0 + Math.sin(((t - 0.26) / 0.48) * Math.PI) * 0.10);
+        ry = fuseRadius * 0.90;
+        chineFactor = 0.34 * smoothstep(0.24, 0.36, t);
+      } else {
+        const tt = (t - 0.74) / 0.26;
+        rx = fuseRadius * (1.0 - tt * 0.34);
+        ry = fuseRadius * (0.90 - tt * 0.22);
+      }
+    } else {
+      // Real-world sculpted airliner / executive jet / cargo fuselage
+      const noseEnd = isPhenom || isG650 ? 0.24 : 0.185;
+      const tailStart = isKc390 ? 0.64 : 0.68;
+
+      if (t < noseEnd) {
+        const nt = t / noseEnd;
+        rx = fuseRadius * Math.pow(Math.sin(nt * (Math.PI / 2)), 0.68);
+        ry = rx * 1.03;
+      } else if (t > tailStart) {
+        const tt = (t - tailStart) / (1 - tailStart);
+        rx = fuseRadius * (1 - Math.pow(tt, 1.32) * 0.93);
+        ry = fuseRadius * (1.03 - Math.pow(tt, 1.32) * 0.91);
+        centerOffsetY = fuseRadius * 0.18 * Math.pow(tt, 1.25);
+      }
+
+      // Authentic sloped radome droop & flattened pilot windshield brow plane
+      const droopFactor = t < 0.22 ? Math.pow(1 - t / 0.22, 1.48) : 0;
+      centerOffsetY -= fuseRadius * 0.21 * droopFactor;
+      browFlatten = smoothstep(0.06, 0.10, t) * (1 - smoothstep(0.14, 0.19, t)) * 0.15;
+
+      if (isB747) {
+        // Signature Boeing 747-8 stretched upper-deck hump
+        const rise = smoothstep(0.075, 0.19, t);
+        const fall = 1 - smoothstep(0.41, 0.59, t);
+        const humpFactor = rise * fall;
+        humpLift = humpFactor * (fuseRadius * 0.55);
+      } else if (isKc390) {
+        // Raised cargo wingbox fuselage shoulder & upswept rear ramp belly
+        boxSquarish = 0.16;
+        if (t > 0.64) {
+          centerOffsetY += fuseRadius * 0.24 * smoothstep(0.64, 0.98, t);
+        }
+      }
     }
 
-    const noseDroopY = t < 0.22 ? -fuseRadius * 0.22 * Math.pow(1 - t / 0.22, 1.45) : 0;
-
-    // Gradual organic Boeing 747-8 upper-deck hump blending from radome forehead to mid-fuselage
-    const rise = smoothstep(0.075, 0.19, t);
-    const fall = 1 - smoothstep(0.41, 0.59, t);
-    const humpFactor = rise * fall;
-    const humpLift = humpFactor * (fuseRadius * 0.54);
+    // Smooth dorsal root rise at tailcone so vertical fin merges seamlessly
+    const dorsalBlend = smoothstep(0.70, 0.88, t) * (1 - smoothstep(0.92, 1.0, t)) * fuseRadius * 0.14;
 
     for (let si = 0; si <= segs; si++) {
       const u = si / segs;
@@ -208,10 +293,20 @@ function createB747SculptedFuselage(fuseLen: number, fuseRadius: number): THREE.
       const sinP = Math.sin(phi);
       const cosP = Math.cos(phi);
       const upMask = Math.max(0, -cosP);
+      const downMask = Math.max(0, cosP);
 
-      const upperLobe = 1 - Math.pow(upMask, 1.8) * (humpFactor * 0.18);
-      const x = rx * sinP * upperLobe;
-      const y = noseDroopY - rx * cosP + Math.pow(upMask, 1.32) * humpLift;
+      // Subtle superellipse squaring for C172 cabin / KC390 cargo hold & flatter keel belly
+      const sqBlend = boxSquarish > 0 ? 1 + boxSquarish * Math.pow(Math.sin(2 * phi), 2) : 1;
+      const chineBoost = chineFactor * Math.pow(Math.abs(sinP), 2.4) * (1 - Math.abs(cosP));
+      const bellyFlat = 1 - downMask * downMask * 0.08;
+      const upperNarrow = 1 - Math.pow(upMask, 1.8) * (humpLift > 0 ? 0.18 : browFlatten);
+
+      const x = rx * (sinP * sqBlend * upperNarrow + Math.sign(sinP) * chineBoost);
+      const y =
+        centerOffsetY -
+        ry * cosP * sqBlend * bellyFlat * (1 - upMask * browFlatten * 0.85) +
+        Math.pow(upMask, 1.32) * humpLift +
+        Math.pow(upMask, 4.0) * dorsalBlend;
 
       positions.push(x, y, z);
       uvs.push(u, t);
@@ -245,7 +340,7 @@ function createVerticalFinGeometry(
   uMin = 0,
   uMax = 1
 ): THREE.BufferGeometry {
-  const stations = 12;
+  const stations = 14;
   const ringCount = 20;
   const positions: number[] = [];
   const uvs: number[] = [];
@@ -365,48 +460,64 @@ export function buildAircraftModel(
     })
   );
   const tailTex = track(createTailFinTexture(spec.liveryPrimary, spec.liveryAccent, maxAnisotropy));
+  const { bumpMap: skinBump, roughnessMap: skinRough } = createAircraftSkinMaps(maxAnisotropy);
+  track(skinBump);
+  track(skinRough);
+
+  const wingTex = track(
+    createWingSurfaceTexture(isMilitary ? '#64748b' : '#e2e8f0', spec.liveryAccent, maxAnisotropy, isMilitary)
+  );
 
   const fuselageMat = track(
     new THREE.MeshPhysicalMaterial({
       map: fuselageTex,
-      roughness: isMilitary ? 0.44 : 0.22,
+      bumpMap: skinBump,
+      bumpScale: 0.014,
+      roughnessMap: skinRough,
+      roughness: isMilitary ? 0.52 : 0.30,
       metalness: isMilitary ? 0.24 : 0.28,
-      clearcoat: isMilitary ? 0.12 : 0.78,
-      clearcoatRoughness: 0.14,
-      envMapIntensity: 1.15,
+      clearcoat: isMilitary ? 0.14 : 0.85,
+      clearcoatRoughness: 0.12,
+      envMapIntensity: 1.25,
     })
   );
 
   const whitePaintMat = track(
     new THREE.MeshPhysicalMaterial({
       color: new THREE.Color(spec.liveryPrimary),
-      roughness: isMilitary ? 0.46 : 0.24,
+      bumpMap: skinBump,
+      bumpScale: 0.012,
+      roughness: isMilitary ? 0.48 : 0.24,
       metalness: isMilitary ? 0.22 : 0.26,
-      clearcoat: isMilitary ? 0.12 : 0.72,
-      clearcoatRoughness: 0.16,
-      envMapIntensity: 1.1,
+      clearcoat: isMilitary ? 0.12 : 0.78,
+      clearcoatRoughness: 0.14,
+      envMapIntensity: 1.15,
     })
   );
 
   const tailFinMat = track(
     new THREE.MeshPhysicalMaterial({
       map: tailTex,
-      roughness: isMilitary ? 0.44 : 0.24,
+      bumpMap: skinBump,
+      bumpScale: 0.012,
+      roughness: isMilitary ? 0.46 : 0.24,
       metalness: 0.25,
-      clearcoat: isMilitary ? 0.12 : 0.65,
-      clearcoatRoughness: 0.16,
-      envMapIntensity: 1.1,
+      clearcoat: isMilitary ? 0.12 : 0.72,
+      clearcoatRoughness: 0.15,
+      envMapIntensity: 1.15,
     })
   );
 
   const wingMat = track(
     new THREE.MeshPhysicalMaterial({
-      color: isMilitary ? 0x64748b : 0xe2e8f0,
-      roughness: isMilitary ? 0.42 : 0.28,
-      metalness: 0.42,
-      clearcoat: isMilitary ? 0.1 : 0.48,
-      clearcoatRoughness: 0.22,
-      envMapIntensity: 1.05,
+      map: wingTex,
+      bumpMap: skinBump,
+      bumpScale: 0.014,
+      roughness: isMilitary ? 0.46 : 0.28,
+      metalness: 0.38,
+      clearcoat: isMilitary ? 0.1 : 0.52,
+      clearcoatRoughness: 0.20,
+      envMapIntensity: 1.12,
     })
   );
 
@@ -423,7 +534,7 @@ export function buildAircraftModel(
       color: new THREE.Color(spec.liveryAccent),
       roughness: 0.22,
       metalness: 0.32,
-      clearcoat: 0.7,
+      clearcoat: 0.72,
       clearcoatRoughness: 0.15,
     })
   );
@@ -431,7 +542,7 @@ export function buildAircraftModel(
   const metalDarkMat = track(
     new THREE.MeshStandardMaterial({
       color: 0x334155,
-      roughness: 0.35,
+      roughness: 0.34,
       metalness: 0.85,
     })
   );
@@ -439,7 +550,7 @@ export function buildAircraftModel(
   const chromeMat = track(
     new THREE.MeshStandardMaterial({
       color: 0xf1f5f9,
-      roughness: 0.1,
+      roughness: 0.10,
       metalness: 0.96,
     })
   );
@@ -461,12 +572,13 @@ export function buildAircraftModel(
   );
 
   const canopyGlassMat = track(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshPhysicalMaterial({
       color: 0x0b2545,
-      roughness: 0.08,
-      metalness: 0.86,
+      roughness: 0.06,
+      metalness: 0.35,
+      clearcoat: 1.0,
       transparent: true,
-      opacity: 0.82,
+      opacity: 0.78,
     })
   );
 
@@ -499,104 +611,18 @@ export function buildAircraftModel(
     : 3.25;
   const fuseLen = spec.lengthM * 0.9;
 
-  // 1. Scale-Accurate Sculpted Fuselage
-  let fuseGeo: THREE.BufferGeometry;
-  if (isB747) {
-    fuseGeo = track(createB747SculptedFuselage(fuseLen, fuseRadius));
-  } else {
-    let lathePts: THREE.Vector2[];
-    if (isC172) {
-      lathePts = [
-        new THREE.Vector2(0.05, -fuseLen * 0.505),
-        new THREE.Vector2(fuseRadius * 0.42, -fuseLen * 0.49),
-        new THREE.Vector2(fuseRadius * 0.70, -fuseLen * 0.45),
-        new THREE.Vector2(fuseRadius * 0.78, -fuseLen * 0.36),
-        new THREE.Vector2(fuseRadius * 0.85, -fuseLen * 0.28),
-        new THREE.Vector2(fuseRadius * 1.03, -fuseLen * 0.16),
-        new THREE.Vector2(fuseRadius * 1.05, -fuseLen * 0.04),
-        new THREE.Vector2(fuseRadius * 0.96, fuseLen * 0.06),
-        new THREE.Vector2(fuseRadius * 0.74, fuseLen * 0.18),
-        new THREE.Vector2(fuseRadius * 0.52, fuseLen * 0.32),
-        new THREE.Vector2(fuseRadius * 0.33, fuseLen * 0.45),
-        new THREE.Vector2(0.08, fuseLen * 0.52),
-      ];
-    } else if (isTucano) {
-      lathePts = [
-        new THREE.Vector2(0.04, -fuseLen * 0.54),
-        new THREE.Vector2(fuseRadius * 0.34, -fuseLen * 0.49),
-        new THREE.Vector2(fuseRadius * 0.62, -fuseLen * 0.40),
-        new THREE.Vector2(fuseRadius * 0.86, -fuseLen * 0.28),
-        new THREE.Vector2(fuseRadius * 1.0, -fuseLen * 0.12),
-        new THREE.Vector2(fuseRadius * 0.96, fuseLen * 0.08),
-        new THREE.Vector2(fuseRadius * 0.72, fuseLen * 0.26),
-        new THREE.Vector2(fuseRadius * 0.44, fuseLen * 0.42),
-        new THREE.Vector2(0.10, fuseLen * 0.54),
-      ];
-    } else if (isGripen) {
-      // Sleek needle-nose delta jet fighter fuselage
-      lathePts = [
-        new THREE.Vector2(0.01, -fuseLen * 0.56),
-        new THREE.Vector2(fuseRadius * 0.22, -fuseLen * 0.48),
-        new THREE.Vector2(fuseRadius * 0.54, -fuseLen * 0.36),
-        new THREE.Vector2(fuseRadius * 0.84, -fuseLen * 0.22),
-        new THREE.Vector2(fuseRadius * 1.02, -fuseLen * 0.04),
-        new THREE.Vector2(fuseRadius * 1.04, fuseLen * 0.20),
-        new THREE.Vector2(fuseRadius * 0.92, fuseLen * 0.38),
-        new THREE.Vector2(fuseRadius * 0.72, fuseLen * 0.50),
-        new THREE.Vector2(fuseRadius * 0.58, fuseLen * 0.52),
-      ];
-    } else if (isPhenom || isG650) {
-      lathePts = [
-        new THREE.Vector2(0.01, -fuseLen * 0.545),
-        new THREE.Vector2(fuseRadius * 0.22, -fuseLen * 0.51),
-        new THREE.Vector2(fuseRadius * 0.46, -fuseLen * 0.46),
-        new THREE.Vector2(fuseRadius * 0.70, -fuseLen * 0.40),
-        new THREE.Vector2(fuseRadius * 0.90, -fuseLen * 0.33),
-        new THREE.Vector2(fuseRadius * 0.99, -fuseLen * 0.24),
-        new THREE.Vector2(fuseRadius, -fuseLen * 0.14),
-        new THREE.Vector2(fuseRadius, fuseLen * 0.22),
-        new THREE.Vector2(fuseRadius * 0.84, fuseLen * 0.34),
-        new THREE.Vector2(fuseRadius * 0.56, fuseLen * 0.43),
-        new THREE.Vector2(fuseRadius * 0.28, fuseLen * 0.50),
-        new THREE.Vector2(0.06, fuseLen * 0.54),
-      ];
-    } else {
-      // Smooth commercial/cargo fuselage (ATR72, E195, A320, KC390, B777)
-      lathePts = [
-        new THREE.Vector2(0.01, -fuseLen * 0.515),
-        new THREE.Vector2(fuseRadius * 0.28, -fuseLen * 0.50),
-        new THREE.Vector2(fuseRadius * 0.52, -fuseLen * 0.475),
-        new THREE.Vector2(fuseRadius * 0.74, -fuseLen * 0.44),
-        new THREE.Vector2(fuseRadius * 0.90, -fuseLen * 0.39),
-        new THREE.Vector2(fuseRadius * 0.98, -fuseLen * 0.33),
-        new THREE.Vector2(fuseRadius, -fuseLen * 0.22),
-        new THREE.Vector2(fuseRadius, fuseLen * 0.24),
-        new THREE.Vector2(fuseRadius * 0.88, fuseLen * 0.34),
-        new THREE.Vector2(fuseRadius * 0.64, fuseLen * 0.42),
-        new THREE.Vector2(fuseRadius * 0.36, fuseLen * 0.49),
-        new THREE.Vector2(0.11, fuseLen * 0.54),
-      ];
-    }
-    fuseGeo = track(new THREE.LatheGeometry(lathePts, 40));
-    fuseGeo.rotateX(Math.PI / 2);
-    normalizeFuselageUVs(fuseGeo);
-  }
-
+  // 1. Unified Multi-Station Collector-Grade Sculpted Fuselage
+  const fuseGeo = track(createSculptedFuselage(spec.id, fuseLen, fuseRadius));
   const fuseMesh = new THREE.Mesh(fuseGeo, fuselageMat);
   fuseMesh.position.set(0, bodyY, 0);
-  if (isC172) {
-    fuseMesh.scale.set(0.95, 1.08, 1);
-  } else if (isGripen) {
-    fuseMesh.scale.set(1.12, 0.88, 1);
-  }
   fuseMesh.castShadow = true;
   fuseMesh.receiveShadow = true;
   exteriorGroup.add(fuseMesh);
 
-  // Jet APU / Fighter Afterburner Exhaust Nozzle
+  // Jet APU / Fighter Afterburner Exhaust Nozzle & Supersonic Intakes
   if (isGripen) {
     const abOuter = new THREE.Mesh(
-      track(new THREE.CylinderGeometry(fuseRadius * 0.62, fuseRadius * 0.48, 0.95, 16)),
+      track(new THREE.CylinderGeometry(fuseRadius * 0.60, fuseRadius * 0.48, 0.95, 18)),
       metalDarkMat
     );
     abOuter.rotation.x = Math.PI / 2;
@@ -610,23 +636,24 @@ export function buildAircraftModel(
     abGlow.position.set(0, bodyY, fuseLen * 0.56);
     exteriorGroup.add(abGlow);
 
-    // Side supersonic cheek air intakes
     for (const side of [-1, 1]) {
-      const intake = new THREE.Mesh(track(new THREE.BoxGeometry(0.46, 0.56, 3.6)), wingMat);
-      intake.position.set(side * fuseRadius * 0.96, bodyY - 0.05, -0.4);
+      const intake = new THREE.Mesh(track(new THREE.CapsuleGeometry(0.32, 3.4, 5, 10)), wingMat);
+      intake.rotation.x = Math.PI / 2;
+      intake.scale.set(0.75, 1, 1.1);
+      intake.position.set(side * fuseRadius * 0.94, bodyY - 0.04, -0.4);
       exteriorGroup.add(intake);
 
-      const intakeHole = new THREE.Mesh(track(new THREE.BoxGeometry(0.38, 0.46, 0.1)), tireMat);
-      intakeHole.position.set(side * fuseRadius * 0.98, bodyY - 0.05, -2.22);
+      const intakeHole = new THREE.Mesh(track(new THREE.BoxGeometry(0.36, 0.44, 0.12)), tireMat);
+      intakeHole.position.set(side * fuseRadius * 0.95, bodyY - 0.04, -2.18);
       exteriorGroup.add(intakeHole);
     }
   } else if (!isSingleNoseProp) {
     const apuNozzle = new THREE.Mesh(
-      track(new THREE.CylinderGeometry(fuseRadius * 0.09, fuseRadius * 0.14, fuseRadius * 0.5, 10)),
+      track(new THREE.CylinderGeometry(fuseRadius * 0.09, fuseRadius * 0.15, fuseRadius * 0.5, 12)),
       metalDarkMat
     );
     apuNozzle.rotation.x = Math.PI / 2;
-    apuNozzle.position.set(0, bodyY + fuseRadius * 0.04, fuseLen * 0.54);
+    apuNozzle.position.set(0, bodyY + fuseRadius * 0.16, fuseLen * 0.54);
     exteriorGroup.add(apuNozzle);
   }
 
@@ -651,26 +678,26 @@ export function buildAircraftModel(
     }
   }
 
-  // Subtle Radome Tip Pitot Nose Detail + Dorsal VHF Antennas & SATCOM Radome
+  // Radome Pitot / VHF Antennas & SATCOM Radome
   if (!isSingleNoseProp) {
     const noseTip = new THREE.Mesh(
-      track(new THREE.ConeGeometry(fuseRadius * 0.085, fuseRadius * 0.17, 12)),
+      track(new THREE.ConeGeometry(fuseRadius * 0.075, fuseRadius * 0.16, 14)),
       metalDarkMat
     );
     noseTip.rotation.x = -Math.PI / 2;
-    noseTip.position.set(0, bodyY - fuseRadius * 0.04, -fuseLen * 0.515);
+    noseTip.position.set(0, bodyY - fuseRadius * 0.19, -fuseLen * 0.52);
     exteriorGroup.add(noseTip);
   }
 
   if (!isC172 && !isGripen) {
-    const antSpineY = bodyY + fuseRadius * (isB747 ? 1.48 : 1.0);
+    const antSpineY = bodyY + fuseRadius * (isB747 ? 1.50 : 1.02);
     const ant1 = new THREE.Mesh(track(new THREE.BoxGeometry(0.04, 0.34, 0.28)), whitePaintMat);
     ant1.position.set(0, antSpineY + 0.12, -fuseLen * 0.12);
     ant1.rotation.x = 0.22;
     exteriorGroup.add(ant1);
 
     const ant2 = new THREE.Mesh(track(new THREE.BoxGeometry(0.035, 0.28, 0.24)), whitePaintMat);
-    ant2.position.set(0, bodyY + fuseRadius * 1.0 + 0.10, fuseLen * 0.14);
+    ant2.position.set(0, bodyY + fuseRadius * 1.02 + 0.10, fuseLen * 0.14);
     ant2.rotation.x = 0.22;
     exteriorGroup.add(ant2);
 
@@ -681,7 +708,7 @@ export function buildAircraftModel(
       );
       satcom.rotation.x = Math.PI / 2;
       satcom.scale.set(1, 1, 0.42);
-      satcom.position.set(0, bodyY + fuseRadius * 0.96, fuseLen * 0.02);
+      satcom.position.set(0, bodyY + fuseRadius * 0.98, fuseLen * 0.02);
       exteriorGroup.add(satcom);
     }
   }
@@ -691,8 +718,8 @@ export function buildAircraftModel(
   const addSeatedMiniaturePilot = (pz: number, py: number, hasHelmet: boolean) => {
     const pilot = new THREE.Group();
     pilot.position.set(0, py, pz);
-    const suitMat = track(new THREE.MeshLambertMaterial({ color: isMilitary ? 0x334155 : 0x1e3a5f }));
-    const helmetMat = track(new THREE.MeshLambertMaterial({ color: hasHelmet ? 0xe2e8f0 : 0x1c1917 }));
+    const suitMat = track(new THREE.MeshStandardMaterial({ color: isMilitary ? 0x334155 : 0x1e3a5f, roughness: 0.75 }));
+    const helmetMat = track(new THREE.MeshStandardMaterial({ color: hasHelmet ? 0xe2e8f0 : 0x1c1917, roughness: 0.4 }));
     const torso = new THREE.Mesh(track(new THREE.CapsuleGeometry(0.14, 0.24, 4, 8)), suitMat);
     torso.position.y = 0.14;
     pilot.add(torso);
@@ -722,7 +749,7 @@ export function buildAircraftModel(
   } else if (isTucano || isGripen) {
     const canopyLen = isTucano ? 2.4 : 2.9;
     const canopy = new THREE.Mesh(
-      track(new THREE.CapsuleGeometry(fuseRadius * 0.56, canopyLen, 8, 14)),
+      track(new THREE.CapsuleGeometry(fuseRadius * 0.56, canopyLen, 8, 16)),
       canopyGlassMat
     );
     canopy.rotation.x = Math.PI / 2;
@@ -837,7 +864,6 @@ export function buildAircraftModel(
         { x: halfSpan + 0.72, y: wingY + dihedralY + 1.95, zLead: tipZ + 1.45, chord: tipChord * 0.35, thickness: 0.05, cantRad: 1.38 }
       );
     } else {
-      // Raked wingtips on E195-E2, B777-300ER & B747-8
       const rakeSpan = isE195 ? 1.55 : 3.4;
       wingStations.push(
         { x: halfSpan + rakeSpan * 0.5, y: wingY + dihedralY + 0.22, zLead: tipZ + rakeSpan * 0.5, chord: tipChord * 0.68, thickness: 0.15 },
@@ -871,7 +897,6 @@ export function buildAircraftModel(
     wMesh.receiveShadow = true;
     exteriorGroup.add(wMesh);
 
-    // Metallic anti-ice leading-edge slat strip along main wing on jets & turboprops
     if (!isC172 && !isGripen) {
       const leStartX = side * fuseRadius * 0.85;
       const leEndX = side * halfSpan * 0.94;
@@ -904,7 +929,6 @@ export function buildAircraftModel(
     }
 
     if (isGripen) {
-      // Forward swept close-coupled Canard foreplanes
       const canardStations: WingStation[] = [
         { x: 0.45, y: bodyY + 0.24, zLead: -2.95, chord: 1.45, thickness: 0.08 },
         { x: 2.15, y: bodyY + 0.46, zLead: -2.05, chord: 0.48, thickness: 0.04 },
@@ -915,7 +939,6 @@ export function buildAircraftModel(
     }
   }
 
-  // Swept Flush Control Surfaces
   const createSweptSurface = (
     xStart: number,
     xEnd: number,
@@ -1030,7 +1053,6 @@ export function buildAircraftModel(
     }
   }
 
-  // Under-wing Flap-Track Canoe Fairings on airliners
   if (isA320 || isE195 || isB777 || isB747) {
     const canoeRatios = isB747 || isB777 ? [0.22, 0.40, 0.58, 0.76] : [0.24, 0.44, 0.65];
     const canoeRad = isB747 || isB777 ? 0.26 : 0.15;
@@ -1050,66 +1072,66 @@ export function buildAircraftModel(
     }
   }
 
-  // 3. Embedded Lofted Vertical Tail Fin + Seamless Dorsal Fillet + Flush Rudder & Horizontal Stabilizers
-  const tailZ = fuseLen * 0.38;
-  const vTailBaseY = bodyY + fuseRadius * 0.05;
+  // 3. Deep-Seated Vertical Stabilizer + Seamless Dorsal Fillet + Horizontal Stabilizers (Zero Floating Seams!)
+  const tailZ = fuseLen * 0.39;
+  const vTailBaseY = bodyY - fuseRadius * 0.04;
   const vTailH =
     (isC172
-      ? 1.52
+      ? 1.58
       : isTucano
-      ? 1.85
+      ? 1.92
       : isGripen
-      ? 2.85
+      ? 2.95
       : isPhenom
-      ? 2.4
+      ? 2.48
       : isAtr
-      ? 4.2
+      ? 4.3
       : isG650
-      ? 3.8
+      ? 3.9
       : isE195
-      ? 5.2
+      ? 5.3
       : isKc390
-      ? 6.1
+      ? 6.2
       : isA320
-      ? 5.6
+      ? 5.7
       : isB777
-      ? 9.8
-      : 10.6) +
-    fuseRadius * 0.38;
+      ? 10.0
+      : 10.8) +
+    fuseRadius * 0.42;
   const vRootC = isC172
-    ? 1.42
+    ? 1.48
     : isTucano
-    ? 1.65
+    ? 1.72
     : isGripen
-    ? 3.6
+    ? 3.7
     : isPhenom
-    ? 2.25
+    ? 2.35
     : isAtr
-    ? 3.6
+    ? 3.7
     : isG650
-    ? 3.5
+    ? 3.6
     : isE195
-    ? 4.7
+    ? 4.8
     : isKc390
-    ? 5.1
-    : isA320
     ? 5.2
+    : isA320
+    ? 5.3
     : isB777
-    ? 8.8
-    : 9.6;
+    ? 9.0
+    : 9.8;
   const vTipC = vRootC * (isGripen ? 0.24 : 0.36);
   const vSweep = vRootC * (isGripen ? 0.92 : 0.78);
-  const vRootLeadZ = tailZ - vRootC * 0.48;
+  const vRootLeadZ = tailZ - vRootC * 0.50;
 
-  const vFinGeo = track(createVerticalFinGeometry(vRootC * 0.80, vTipC * 0.80, vSweep, vTailH, fuseRadius * 0.17, 0, 0.80));
+  const vFinGeo = track(createVerticalFinGeometry(vRootC * 0.80, vTipC * 0.80, vSweep, vTailH, fuseRadius * 0.18, 0, 0.80));
   const vTail = new THREE.Mesh(vFinGeo, tailFinMat);
   vTail.position.set(0, vTailBaseY, vRootLeadZ);
   vTail.castShadow = true;
   exteriorGroup.add(vTail);
 
-  const dorsalGeo = track(createVerticalFinGeometry(vRootC * 0.94, vRootC * 0.28, vRootC * 0.56, vTailH * 0.25, fuseRadius * 0.13, 0, 0.45));
+  const dorsalGeo = track(createVerticalFinGeometry(vRootC * 0.98, vRootC * 0.30, vRootC * 0.58, vTailH * 0.28, fuseRadius * 0.14, 0, 0.45));
   const dorsal = new THREE.Mesh(dorsalGeo, whitePaintMat);
-  dorsal.position.set(0, vTailBaseY + fuseRadius * 0.02, vRootLeadZ - vRootC * 0.40);
+  dorsal.position.set(0, vTailBaseY + fuseRadius * 0.02, vRootLeadZ - vRootC * 0.42);
   exteriorGroup.add(dorsal);
 
   const rudder = new THREE.Group();
@@ -1131,10 +1153,9 @@ export function buildAircraftModel(
   rudder.add(rudderMesh);
   exteriorGroup.add(rudder);
 
-  // Horizontal Stabilizers (Omitted on tailless delta Gripen, T-tail on Phenom/G650/ATR/KC390)
   const elevator = new THREE.Group();
   if (!isGripen) {
-    const hStabY = isTTail ? vTailBaseY + vTailH * 0.94 : bodyY + fuseRadius * 0.18;
+    const hStabY = isTTail ? vTailBaseY + vTailH * 0.94 : bodyY + fuseRadius * 0.24;
     const hStabHalf = spec.wingspanM * 0.175;
     const hRootC = vRootC * 0.6;
     const hTipC = hRootC * 0.38;
@@ -1192,7 +1213,7 @@ export function buildAircraftModel(
   }
   exteriorGroup.add(elevator);
 
-  // 4. Precision Engine Nacelles, Turboprops & Nose Propellers
+  // 4. High-Detail Engine Nacelles, Fan Blades, Chevron Petals & Nose Propellers
   const buildEngineNacelle = (
     x: number,
     y: number,
@@ -1212,14 +1233,13 @@ export function buildAircraftModel(
       new THREE.Vector2(radius * 0.92, len * 0.34),
       new THREE.Vector2(radius * 0.72, len * 0.5),
     ];
-    const cowlGeo = track(new THREE.LatheGeometry(cowlPts, 20));
+    const cowlGeo = track(new THREE.LatheGeometry(cowlPts, 24));
     cowlGeo.rotateX(Math.PI / 2);
     const cowl = new THREE.Mesh(cowlGeo, whitePaintMat);
     cowl.castShadow = true;
     engGroup.add(cowl);
 
     if (pylonMode === 'highwing_prop') {
-      // ATR 72 6-blade turboprop nacelle
       const prop = new THREE.Group();
       prop.position.z = -len * 0.54;
       const spinner = new THREE.Mesh(track(new THREE.ConeGeometry(radius * 0.52, 0.85, 12)), chromeMat);
@@ -1242,12 +1262,12 @@ export function buildAircraftModel(
       engGroup.add(prop);
       propellers.push(prop);
     } else {
-      const intakeRing = new THREE.Mesh(track(new THREE.TorusGeometry(radius * 0.8, radius * 0.09, 8, 20)), chromeMat);
+      const intakeRing = new THREE.Mesh(track(new THREE.TorusGeometry(radius * 0.8, radius * 0.09, 10, 24)), chromeMat);
       intakeRing.position.z = -len * 0.49;
       engGroup.add(intakeRing);
 
       const intakeThroat = new THREE.Mesh(
-        track(new THREE.CylinderGeometry(radius * 0.74, radius * 0.72, len * 0.35, 16, 1, true)),
+        track(new THREE.CylinderGeometry(radius * 0.74, radius * 0.72, len * 0.35, 20, 1, true)),
         tireMat
       );
       intakeThroat.rotation.x = Math.PI / 2;
@@ -1255,24 +1275,23 @@ export function buildAircraftModel(
       engGroup.add(intakeThroat);
 
       const reverserSeam = new THREE.Mesh(
-        track(new THREE.TorusGeometry(radius * 0.99, radius * 0.025, 6, 20)),
+        track(new THREE.TorusGeometry(radius * 0.99, radius * 0.025, 6, 24)),
         metalDarkMat
       );
       reverserSeam.position.z = len * 0.05;
       engGroup.add(reverserSeam);
 
-      const core = new THREE.Mesh(track(new THREE.CylinderGeometry(radius * 0.48, radius * 0.34, len * 0.96, 14)), metalDarkMat);
+      const core = new THREE.Mesh(track(new THREE.CylinderGeometry(radius * 0.48, radius * 0.34, len * 0.96, 16)), metalDarkMat);
       core.rotation.x = Math.PI / 2;
       core.position.z = len * 0.14;
       engGroup.add(core);
 
-      const exhaustCone = new THREE.Mesh(track(new THREE.ConeGeometry(radius * 0.31, len * 0.34, 12)), metalDarkMat);
+      const exhaustCone = new THREE.Mesh(track(new THREE.ConeGeometry(radius * 0.31, len * 0.34, 14)), metalDarkMat);
       exhaustCone.rotation.x = Math.PI / 2;
       exhaustCone.position.z = len * 0.62;
       engGroup.add(exhaustCone);
 
       if (hasChevron) {
-        // Signature Boeing 747-8 / 777 sawtooth chevron acoustic nozzle petals
         const petalGeo = track(new THREE.ConeGeometry(radius * 0.16, len * 0.14, 3));
         petalGeo.rotateX(Math.PI / 2);
         for (let ch = 0; ch < 12; ch++) {
@@ -1298,20 +1317,20 @@ export function buildAircraftModel(
 
       const spinner = new THREE.Group();
       spinner.position.z = -len * 0.4;
-      const cone = new THREE.Mesh(track(new THREE.ConeGeometry(radius * 0.25, radius * 0.52, 10)), metalDarkMat);
+      const cone = new THREE.Mesh(track(new THREE.ConeGeometry(radius * 0.25, radius * 0.52, 12)), metalDarkMat);
       cone.rotation.x = -Math.PI / 2;
       spinner.add(cone);
 
-      const spiral = new THREE.Mesh(track(new THREE.TorusGeometry(radius * 0.12, 0.025, 5, 10)), whitePaintMat);
+      const spiral = new THREE.Mesh(track(new THREE.TorusGeometry(radius * 0.12, 0.025, 5, 12)), whitePaintMat);
       spiral.position.z = -len * 0.12;
       spinner.add(spiral);
 
-      for (let b = 0; b < 12; b++) {
-        const blade = new THREE.Mesh(track(new THREE.BoxGeometry(radius * 0.72, 0.035, 0.12)), metalDarkMat);
-        blade.rotation.z = (b / 12) * Math.PI * 2;
-        blade.rotation.y = 0.36;
-        blade.position.x = Math.cos((b / 12) * Math.PI * 2) * radius * 0.4;
-        blade.position.y = Math.sin((b / 12) * Math.PI * 2) * radius * 0.4;
+      for (let b = 0; b < 16; b++) {
+        const blade = new THREE.Mesh(track(new THREE.BoxGeometry(radius * 0.72, 0.032, 0.11)), metalDarkMat);
+        blade.rotation.z = (b / 16) * Math.PI * 2;
+        blade.rotation.y = 0.38;
+        blade.position.x = Math.cos((b / 16) * Math.PI * 2) * radius * 0.4;
+        blade.position.y = Math.sin((b / 16) * Math.PI * 2) * radius * 0.4;
         spinner.add(blade);
       }
       engGroup.add(spinner);
@@ -1323,7 +1342,7 @@ export function buildAircraftModel(
 
   if (isSingleNoseProp) {
     const propGroup = new THREE.Group();
-    propGroup.position.set(0, bodyY - 0.02, -fuseLen * (isTucano ? 0.55 : 0.51));
+    propGroup.position.set(0, bodyY - 0.02, -fuseLen * (isTucano ? 0.555 : 0.52));
     const spinner = new THREE.Mesh(track(new THREE.ConeGeometry(0.19, isTucano ? 0.62 : 0.44, 14)), chromeMat);
     spinner.rotation.x = -Math.PI / 2;
     propGroup.add(spinner);
@@ -1374,7 +1393,7 @@ export function buildAircraftModel(
     buildEngineNacelle(20.8, wingY - 0.92, wingRootZ + 5.2, 1.42, 4.9, 'underwing', true);
   }
 
-  // 5. Scale-Accurate Landing Gear
+  // 5. Scale-Accurate Landing Gear with Oleo Torque Links, Gear Doors & Bogie Trucks
   const wheelR = isC172 || isTucano
     ? 0.24
     : isGripen
@@ -1397,7 +1416,6 @@ export function buildAircraftModel(
     strut.position.y = -strutLen / 2;
     g.add(strut);
 
-    // Realistic Oleo Torque Scissor Link + Gear Bay Door
     const torqueLink = new THREE.Mesh(track(new THREE.BoxGeometry(wheelR * 0.12, strutLen * 0.24, wheelR * 0.36)), metalDarkMat);
     torqueLink.position.set(0, -strutLen * 0.68, wheelR * 0.22);
     torqueLink.rotation.x = 0.45;
@@ -1435,12 +1453,12 @@ export function buildAircraftModel(
       for (const side of [-1, 1]) {
         if ((isC172 || isTucano || isGripen) && side === 1) continue;
         const wx = isC172 || isTucano || isGripen ? 0 : side * wheelR * 0.45;
-        const wheel = new THREE.Mesh(track(new THREE.CylinderGeometry(wheelR, wheelR, wheelR * 0.52, 12)), tireMat);
+        const wheel = new THREE.Mesh(track(new THREE.CylinderGeometry(wheelR, wheelR, wheelR * 0.52, 14)), tireMat);
         wheel.rotation.z = Math.PI / 2;
         wheel.position.set(wx, -strutLen, offsetZ);
         g.add(wheel);
 
-        const hub = new THREE.Mesh(track(new THREE.CylinderGeometry(wheelR * 0.5, wheelR * 0.5, wheelR * 0.56, 8)), chromeMat);
+        const hub = new THREE.Mesh(track(new THREE.CylinderGeometry(wheelR * 0.5, wheelR * 0.5, wheelR * 0.56, 10)), chromeMat);
         hub.rotation.z = Math.PI / 2;
         hub.position.set(wx, -strutLen, offsetZ);
         g.add(hub);
@@ -1517,7 +1535,6 @@ export function buildAircraftModel(
   exteriorGroup.add(landingSpotLight);
   exteriorGroup.add(landingSpotLight.target);
 
-  // Wingtip Fuel Jettison Plumes
   const dumpTrailMat = track(
     new THREE.MeshBasicMaterial({
       color: 0xe0f2fe,
@@ -1583,20 +1600,23 @@ export function buildAircraftModel(
   }
   root.add(explosionGroup);
 
-  // 7. Authentic Captain-View 3D Cockpit Flight Deck (Unobstructed Runway Sightline + Slim Dividers + Low Nose Tip)
+  // 7. Authentic PBR Captain-View 3D Cockpit Flight Deck
   const [cx, cy, cz] = spec.cockpitOffset;
   cockpitGroup.position.set(cx, bodyY + cy, cz);
 
-  const cockpitShellMat = track(new THREE.MeshLambertMaterial({ color: 0x1e2530 }));
-  const glareMat = track(new THREE.MeshLambertMaterial({ color: 0x11161f }));
-  const frameSteelMat = track(new THREE.MeshLambertMaterial({ color: 0x2d3748 }));
-  const bezelMat = track(new THREE.MeshLambertMaterial({ color: 0x2a3342 }));
-  const yokeMat = track(new THREE.MeshLambertMaterial({ color: 0x0b0f16 }));
+  const cockpitShellMat = track(new THREE.MeshStandardMaterial({ color: 0x222c3a, roughness: 0.68, metalness: 0.18 }));
+  const glareMat = track(new THREE.MeshStandardMaterial({ color: 0x11161f, roughness: 0.90, metalness: 0.08 }));
+  const frameSteelMat = track(new THREE.MeshStandardMaterial({ color: 0x2e394a, roughness: 0.48, metalness: 0.42 }));
+  const bezelMat = track(new THREE.MeshStandardMaterial({ color: 0x1a2230, roughness: 0.55, metalness: 0.32 }));
+  const yokeMat = track(new THREE.MeshStandardMaterial({ color: 0x0b0f16, roughness: 0.65, metalness: 0.2 }));
   const glassTintMat = track(
-    new THREE.MeshBasicMaterial({
+    new THREE.MeshPhysicalMaterial({
       color: 0xbae6fd,
+      roughness: 0.05,
+      metalness: 0.1,
+      clearcoat: 1.0,
       transparent: true,
-      opacity: 0.045,
+      opacity: 0.05,
       depthWrite: false,
       side: THREE.DoubleSide,
     })
@@ -1604,19 +1624,30 @@ export function buildAircraftModel(
   const cockpitCanvasPack = createCockpitInstrumentCanvas();
   track(cockpitCanvasPack.texture);
 
-  // Main Instrument Panel & Low Glareshield Coaming (below Captain eye y = +0.24!)
   const mainPanel = new THREE.Mesh(track(new THREE.BoxGeometry(1.78, 0.42, 0.44)), cockpitShellMat);
   mainPanel.position.set(0, -0.41, -0.60);
   cockpitGroup.add(mainPanel);
 
-  const glareShield = new THREE.Mesh(track(new THREE.BoxGeometry(1.88, 0.05, 0.52)), glareMat);
+  // Contoured matte glareshield coaming with crisp aluminum brow trim
+  const glareShield = new THREE.Mesh(track(new THREE.BoxGeometry(1.88, 0.05, 0.54)), glareMat);
   glareShield.position.set(0, -0.18, -0.56);
   cockpitGroup.add(glareShield);
 
+  const glareLip = new THREE.Mesh(track(new THREE.BoxGeometry(1.86, 0.015, 0.025)), frameSteelMat);
+  glareLip.position.set(0, -0.155, -0.30);
+  cockpitGroup.add(glareLip);
+
   const screenMat = track(new THREE.MeshBasicMaterial({ map: cockpitCanvasPack.texture }));
   const screenMesh = new THREE.Mesh(track(new THREE.PlaneGeometry(1.62, 0.34)), screenMat);
-  screenMesh.position.set(0, -0.39, -0.37);
+  screenMesh.position.set(0, -0.39, -0.372);
   cockpitGroup.add(screenMesh);
+
+  // 3D Raised Instrument Display Bezel Frames around PFD, ND, EICAS & MCP
+  for (const bx of [-0.60, -0.20, 0.20, 0.60]) {
+    const bezel = new THREE.Mesh(track(new THREE.BoxGeometry(0.37, 0.31, 0.014)), bezelMat);
+    bezel.position.set(bx, -0.39, -0.379);
+    cockpitGroup.add(bezel);
+  }
 
   const floor = new THREE.Mesh(track(new THREE.BoxGeometry(1.96, 0.08, 1.4)), glareMat);
   floor.position.set(0, -0.78, -0.15);
@@ -1630,27 +1661,25 @@ export function buildAircraftModel(
   rightConsole.position.set(0.88, -0.5, -0.25);
   cockpitGroup.add(rightConsole);
 
-  // Sleek Slim Center Windshield Divider ("Divisa") shifted cleanly right of Captain sightline!
-  const centerPost = new THREE.Mesh(track(new THREE.BoxGeometry(0.015, 0.72, 0.026)), frameSteelMat);
+  // Sleek Brushed-Metal Windshield Dividers ("Divisas")
+  const centerPost = new THREE.Mesh(track(new THREE.BoxGeometry(0.014, 0.72, 0.024)), frameSteelMat);
   centerPost.position.set(0.11, 0.18, -0.54);
   centerPost.rotation.x = 0.56;
   cockpitGroup.add(centerPost);
 
-  // Standby Compass tucked high under eyebrow header (never blocking runway!)
   const compassHousing = new THREE.Mesh(track(new THREE.BoxGeometry(0.042, 0.030, 0.038)), glareMat);
   compassHousing.position.set(0.11, 0.41, -0.44);
   cockpitGroup.add(compassHousing);
 
-  // Slim Left & Right Windshield Corner Pillars ("Divisas das Janelas") pushed wider for expansive glass view
   for (const [px, pw, pz, rz, ry] of [
-    [-0.55, 0.018, -0.48, -0.06, 0.24],
-    [0.60, 0.018, -0.48, 0.06, -0.24],
-    [-0.84, 0.030, -0.28, -0.14, 0.62],
-    [0.84, 0.030, -0.28, 0.14, -0.62],
-    [-0.96, 0.034, -0.04, -0.12, 1.05],
-    [0.96, 0.034, -0.04, 0.12, -1.05],
+    [-0.55, 0.017, -0.48, -0.06, 0.24],
+    [0.60, 0.017, -0.48, 0.06, -0.24],
+    [-0.84, 0.028, -0.28, -0.14, 0.62],
+    [0.84, 0.028, -0.28, 0.14, -0.62],
+    [-0.96, 0.032, -0.04, -0.12, 1.05],
+    [0.96, 0.032, -0.04, 0.12, -1.05],
   ] as [number, number, number, number, number][]) {
-    const pillar = new THREE.Mesh(track(new THREE.BoxGeometry(pw, 0.74, 0.028)), frameSteelMat);
+    const pillar = new THREE.Mesh(track(new THREE.BoxGeometry(pw, 0.74, 0.026)), frameSteelMat);
     pillar.position.set(px, 0.18, pz);
     pillar.rotation.order = 'YXZ';
     pillar.rotation.y = ry;
@@ -1659,8 +1688,7 @@ export function buildAircraftModel(
     cockpitGroup.add(pillar);
   }
 
-  // Windshield Upper Eyebrow Header & Overhead Panel (raised high for wide landscape visibility!)
-  const eyebrowBar = new THREE.Mesh(track(new THREE.BoxGeometry(1.88, 0.038, 0.10)), frameSteelMat);
+  const eyebrowBar = new THREE.Mesh(track(new THREE.BoxGeometry(1.88, 0.036, 0.10)), frameSteelMat);
   eyebrowBar.position.set(0, 0.48, -0.32);
   cockpitGroup.add(eyebrowBar);
 
@@ -1669,7 +1697,6 @@ export function buildAircraftModel(
   overheadPanel.rotation.x = 0.22;
   cockpitGroup.add(overheadPanel);
 
-  // Tinted Glass Panes + Low Windshield Wipers along Bottom Sill
   const glassLeft = new THREE.Mesh(track(new THREE.PlaneGeometry(0.56, 0.58)), glassTintMat);
   glassLeft.position.set(-0.20, 0.14, -0.54);
   glassLeft.rotation.x = 0.52;
@@ -1689,7 +1716,6 @@ export function buildAircraftModel(
     cockpitGroup.add(wiper);
   }
 
-  // Low Sloping Forward Aircraft Nose Hood (Only nose tip peeks slightly below glareshield — runway wide open!)
   const noseHoodLen = isC172 ? 1.45 : isPhenom || isGripen || isTucano ? 1.75 : 2.15;
   const noseHoodGeo = track(new THREE.ConeGeometry(0.46, noseHoodLen, 20, 1, false, 0, Math.PI * 2));
   noseHoodGeo.rotateX(-Math.PI / 2);
@@ -1765,7 +1791,7 @@ export function buildAircraftModel(
   const flapShaft = new THREE.Mesh(track(new THREE.CylinderGeometry(0.007, 0.007, 0.12, 6)), chromeMat);
   flapShaft.position.y = 0.06;
   flapLever.add(flapShaft);
-  const flapKnob = new THREE.Mesh(track(new THREE.BoxGeometry(0.025, 0.02, 0.035)), track(new THREE.MeshLambertMaterial({ color: 0xeab308 })));
+  const flapKnob = new THREE.Mesh(track(new THREE.BoxGeometry(0.025, 0.02, 0.035)), track(new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.45 })));
   flapKnob.position.y = 0.12;
   flapLever.add(flapKnob);
   cockpitGroup.add(flapLever);
@@ -1776,13 +1802,12 @@ export function buildAircraftModel(
   gearShaft.rotation.x = Math.PI / 2;
   gearShaft.position.z = 0.055;
   gearLever.add(gearShaft);
-  const gearWheelKnob = new THREE.Mesh(track(new THREE.CylinderGeometry(0.026, 0.026, 0.016, 10)), track(new THREE.MeshLambertMaterial({ color: 0xf8fafc })));
+  const gearWheelKnob = new THREE.Mesh(track(new THREE.CylinderGeometry(0.026, 0.026, 0.016, 10)), track(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 })));
   gearWheelKnob.rotation.z = Math.PI / 2;
   gearWheelKnob.position.z = 0.11;
   gearLever.add(gearWheelKnob);
   cockpitGroup.add(gearLever);
 
-  // Interactive 3D Switches tucked cleanly onto the MCP panel lip BELOW glareshield top (never blocking runway!)
   const interactiveSwitches: Interactive3DSwitch[] = [];
   const switchSpecs = [
     { id: 'battery', label: 'BAT MASTER', x: -0.58, y: -0.195, z: -0.34, color: 0x38bdf8 },
