@@ -8,11 +8,14 @@ import {
   createCityFacadeTexture,
   createCloudAlphaTexture,
   createGrassTerrainTexture,
+  createHouseFacadeTexture,
+  createLeafCanopyTexture,
+  createRoofTileTexture,
   createRunwayTexture,
+  createTreeBarkTexture,
 } from './proceduralTextures';
 
 const SKY_PANORAMA_URL = '/src/assets/images/sky_clouds_panorama_1796312252369.jpg';
-const AERIAL_TERRAIN_URL = '/src/assets/images/aerial_valley_terrain_1796312252578.jpg';
 const CUMULUS_CLOUD_URL = '/src/assets/images/cumulus_cloud_sprite_1796312253153.jpg';
 
 export interface BoardingPersonRig {
@@ -54,6 +57,20 @@ export interface WorldRig {
   lightningLight: THREE.PointLight;
   boardingGroup: THREE.Group;
   boardingPeople: BoardingPersonRig[];
+  birdBodyInst: THREE.InstancedMesh;
+  birdWingLInst: THREE.InstancedMesh;
+  birdWingRInst: THREE.InstancedMesh;
+  birdPaths: {
+    cx: number;
+    cy: number;
+    cz: number;
+    radius: number;
+    speed: number;
+    phase: number;
+    wingScale: number;
+    flapFreq: number;
+    isVulture: boolean;
+  }[];
   isSoftwareGl: boolean;
   isMobileViewport: boolean;
   dispose: () => void;
@@ -76,6 +93,59 @@ const _fogNight = new THREE.Color(0x0b1220);
 const _fogStorm = new THREE.Color(0x3b4758);
 const _sunDir = new THREE.Vector3();
 const _dummy = new THREE.Object3D();
+const _wingDummy = new THREE.Object3D();
+
+function createCrossedLeafCrownGeometry(width: number, height: number, yBase: number): THREE.BufferGeometry {
+  // 3 intersecting angled foliage cards + 1 horizontal crown layer (1 draw call renders visible leaves in 3D!)
+  const planes: { ry: number; rx: number; yOff: number; sx: number; sy: number }[] = [
+    { ry: 0, rx: 0, yOff: yBase + height * 0.5, sx: width, sy: height },
+    { ry: Math.PI / 3, rx: 0.08, yOff: yBase + height * 0.52, sx: width, sy: height },
+    { ry: (Math.PI * 2) / 3, rx: -0.08, yOff: yBase + height * 0.48, sx: width, sy: height },
+    { ry: 0.4, rx: Math.PI / 2 - 0.12, yOff: yBase + height * 0.62, sx: width * 0.86, sy: width * 0.86 },
+  ];
+
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  const q = new THREE.Quaternion();
+  const e = new THREE.Euler();
+  const v = new THREE.Vector3();
+  const n = new THREE.Vector3();
+
+  for (let p = 0; p < planes.length; p++) {
+    const pl = planes[p];
+    e.set(pl.rx, pl.ry, 0);
+    q.setFromEuler(e);
+
+    const hw = pl.sx * 0.5;
+    const hh = pl.sy * 0.5;
+    const corners: [number, number, number, number, number][] = [
+      [-hw, -hh, 0, 0, 0],
+      [hw, -hh, 0, 1, 0],
+      [hw, hh, 0, 1, 1],
+      [-hw, hh, 0, 0, 1],
+    ];
+
+    const baseIdx = positions.length / 3;
+    n.set(0, 0.35, 1).normalize().applyQuaternion(q);
+    for (const [cx, cy, cz, u, vCoord] of corners) {
+      v.set(cx, cy, cz).applyQuaternion(q);
+      positions.push(v.x, v.y + pl.yOff, v.z);
+      normals.push(n.x, n.y, n.z);
+      uvs.push(u, vCoord);
+    }
+    indices.push(baseIdx, baseIdx + 1, baseIdx + 2, baseIdx, baseIdx + 2, baseIdx + 3);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  return geo;
+}
 
 export function buildAirportWorld(
   scene: THREE.Scene,
@@ -193,21 +263,8 @@ export function buildAirportWorld(
   lightningLight.position.set(0, 1800, -1000);
   scene.add(lightningLight);
 
-  // 3. Single Unified Non-Overlapping Terrain Mesh (Zero Z-Fighting + 60 FPS MeshLambertMaterial)
+  // 3. Single Unified Non-Overlapping Terrain Mesh (Sharp 48m Grass Blades + Zero Z-Fighting + 60 FPS)
   const grassTex = track(createGrassTerrainTexture(maxAnisotropy));
-  grassTex.repeat.set(1, 1);
-
-  const satTerrainTex = track(
-    texLoader.load(AERIAL_TERRAIN_URL, (t) => {
-      t.colorSpace = THREE.SRGBColorSpace;
-      t.wrapS = THREE.RepeatWrapping;
-      t.wrapT = THREE.RepeatWrapping;
-      t.anisotropy = Math.min(4, maxAnisotropy);
-      groundMat.map = t;
-      groundMat.needsUpdate = true;
-    })
-  );
-  satTerrainTex.colorSpace = THREE.SRGBColorSpace;
 
   const groundMat = track(
     new THREE.MeshLambertMaterial({
@@ -217,7 +274,7 @@ export function buildAirportWorld(
   );
 
   // Adaptive non-linear grid: dense around airport/foothills, wider toward 55km horizon
-  const segs = isMobileViewport ? 82 : 104;
+  const segs = isMobileViewport ? 84 : 108;
   const terrainGeo = track(new THREE.PlaneGeometry(2, 2, segs, segs));
   terrainGeo.rotateX(-Math.PI / 2);
   const posAttr = terrainGeo.attributes.position as THREE.BufferAttribute;
@@ -239,7 +296,7 @@ export function buildAirportWorld(
     const h = terrainHeightAt(vx, vz);
 
     posAttr.setXYZ(i, vx, h, vz);
-    uvAttr.setXY(i, vx / 520, vz / 520);
+    uvAttr.setXY(i, vx / 48, vz / 48);
 
     if (stateConfig.hasCoast && h < -0.5) {
       tmpV.copy(colSand);
@@ -398,93 +455,111 @@ export function buildAirportWorld(
     group.add(gateLine);
   }
 
-  // Biome-Aware Multi-Tier 3D Forests & Urban Park Trees (2 InstancedMesh draw calls = 60 FPS!)
+  // Dense Leafy 3D Forests (Individual Serrated Leaves Visible via Alpha-Cutout Cross-Cards at 60 FPS!)
   const forestScale = stateConfig.forestDensity;
-  const pineCount = Math.round((isMobileViewport ? 480 : 820) * Math.min(1.3, forestScale));
-  const pineGeo = track(new THREE.ConeGeometry(8.5, 25, 6));
-  pineGeo.translate(0, 12.5, 0);
-  const pineMat = track(new THREE.MeshLambertMaterial({ color: 0xffffff }));
-  const pineInst = new THREE.InstancedMesh(pineGeo, pineMat, pineCount);
-  const pinePalette =
+  const leafTex = track(createLeafCanopyTexture(maxAnisotropy));
+  const barkTex = track(createTreeBarkTexture(maxAnisotropy));
+
+  const leafCrownMat = track(
+    new THREE.MeshLambertMaterial({
+      map: leafTex,
+      alphaTest: 0.40,
+      side: THREE.DoubleSide,
+      color: 0xffffff,
+    })
+  );
+  const trunkMat = track(
+    new THREE.MeshLambertMaterial({
+      map: barkTex,
+      color: 0xd6c7b8,
+    })
+  );
+
+  const tallTreeCount = Math.round((isMobileViewport ? 560 : 940) * Math.min(1.35, forestScale));
+  const trunkGeo = track(new THREE.CylinderGeometry(0.45, 0.85, 10, 6));
+  trunkGeo.translate(0, 5, 0);
+  const tallCrownGeo = track(createCrossedLeafCrownGeometry(14.5, 15.5, 7.5));
+
+  const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, tallTreeCount);
+  const tallCrownInst = new THREE.InstancedMesh(tallCrownGeo, leafCrownMat, tallTreeCount);
+  const tallPalette =
     stateConfig.biome === 'AMAZON'
-      ? [0x14532d, 0x166534, 0x15803d, 0x1b4332, 0x22543d]
+      ? [0xffffff, 0xdcfce7, 0xbef264, 0x86efac, 0xe2f8e9]
       : stateConfig.biome === 'CERRADO' || stateConfig.biome === 'CAATINGA'
-      ? [0x3f6212, 0x4d7c0f, 0x365314, 0x65a30d, 0x57534e]
-      : [0x1e4620, 0x245526, 0x2a612d, 0x193b1c, 0x2f6b32];
+      ? [0xfef08a, 0xd9f99d, 0xd6d3d1, 0xfde68a, 0xbef264]
+      : [0xffffff, 0xe2f8e9, 0xdcfce7, 0xd9f99d, 0xf1f8e9];
 
   let pi = 0;
-  for (let i = 0; i < pineCount * 2 && pi < pineCount; i++) {
+  for (let i = 0; i < tallTreeCount * 2 && pi < tallTreeCount; i++) {
     const side = i % 2 === 0 ? -1 : 1;
     const tx =
       i % 5 === 0
         ? side * (3100 + ((i * 257) % 3400))
-        : side * (420 + ((i * 173) % 2450)) + (side > 0 ? 340 : -200);
+        : side * (410 + ((i * 173) % 2450)) + (side > 0 ? 340 : -200);
     const tz = ((i * 547) % 14000) - 7000;
     if (Math.abs(tx) < 380 && Math.abs(tz) < 2200) continue;
     if (!stateConfig.hasCoast && Math.abs(tx - 3450) < 210) continue;
 
     const ty = terrainHeightAt(tx, tz);
     if (ty > 420 || ty < -1.0) continue;
-    const scale = 0.72 + ((i * 19) % 12) * 0.08;
+    const scale = 0.78 + ((i * 19) % 12) * 0.085;
     _dummy.position.set(tx, ty, tz);
     _dummy.rotation.set(0, (i * 1.1) % (Math.PI * 2), 0);
-    _dummy.scale.set(scale, scale * (1.05 + (i % 3) * 0.14), scale);
+    _dummy.scale.set(scale, scale * (1.0 + (i % 3) * 0.14), scale);
     _dummy.updateMatrix();
-    pineInst.setMatrixAt(pi, _dummy.matrix);
-    _tmpColor.setHex(pinePalette[i % pinePalette.length]);
-    pineInst.setColorAt(pi, _tmpColor);
+    trunkInst.setMatrixAt(pi, _dummy.matrix);
+    tallCrownInst.setMatrixAt(pi, _dummy.matrix);
+    _tmpColor.setHex(tallPalette[i % tallPalette.length]);
+    tallCrownInst.setColorAt(pi, _tmpColor);
     pi++;
   }
-  pineInst.count = pi;
-  pineInst.instanceMatrix.needsUpdate = true;
-  if (pineInst.instanceColor) pineInst.instanceColor.needsUpdate = true;
-  pineInst.computeBoundingSphere();
-  pineInst.matrixAutoUpdate = false;
-  pineInst.updateMatrix();
-  group.add(pineInst);
+  trunkInst.count = pi;
+  tallCrownInst.count = pi;
+  trunkInst.instanceMatrix.needsUpdate = true;
+  tallCrownInst.instanceMatrix.needsUpdate = true;
+  if (tallCrownInst.instanceColor) tallCrownInst.instanceColor.needsUpdate = true;
+  trunkInst.computeBoundingSphere();
+  tallCrownInst.computeBoundingSphere();
+  trunkInst.matrixAutoUpdate = false;
+  tallCrownInst.matrixAutoUpdate = false;
+  trunkInst.updateMatrix();
+  tallCrownInst.updateMatrix();
+  group.add(trunkInst, tallCrownInst);
 
-  const broadCount = Math.round((isMobileViewport ? 360 : 620) * Math.min(1.25, forestScale));
-  const broadGeo = track(new THREE.DodecahedronGeometry(7.2, 0));
-  broadGeo.translate(0, 9.5, 0);
-  const broadMat = track(new THREE.MeshLambertMaterial({ color: 0xffffff }));
-  const broadInst = new THREE.InstancedMesh(broadGeo, broadMat, broadCount);
-  const broadPalette =
-    stateConfig.biome === 'AMAZON'
-      ? [0x15803d, 0x16a34a, 0x166534, 0x22c55e, 0x14532d]
-      : stateConfig.biome === 'CERRADO' || stateConfig.biome === 'CAATINGA'
-      ? [0x65a30d, 0x84cc16, 0x4d7c0f, 0xa16207, 0x3f6212]
-      : [0x3b7a38, 0x4b8f42, 0x2f6b2f, 0x5d9947, 0x3f7d3a];
+  // Lower Canopy Shrubs, Park Groves & Lush Undergrowth
+  const bushCount = Math.round((isMobileViewport ? 420 : 720) * Math.min(1.3, forestScale));
+  const bushGeo = track(createCrossedLeafCrownGeometry(11.5, 10.5, 0.4));
+  const bushInst = new THREE.InstancedMesh(bushGeo, leafCrownMat, bushCount);
 
   let bi = 0;
-  for (let i = 0; i < broadCount * 2 && bi < broadCount; i++) {
+  for (let i = 0; i < bushCount * 2 && bi < bushCount; i++) {
     const side = i % 2 === 0 ? -1 : 1;
-    // Include lush neighborhood park trees inside city corridors
     const inParkBelt = i % 4 === 0;
     const tx = inParkBelt
       ? 850 + ((i * 197) % 1950)
-      : side * (360 + ((i * 311) % 3400));
+      : side * (350 + ((i * 311) % 3400));
     const tz = inParkBelt ? -3200 + ((i * 443) % 6400) : ((i * 683) % 13000) - 6500;
     if (Math.abs(tx) < 380 && Math.abs(tz) < 2200) continue;
     if (!stateConfig.hasCoast && Math.abs(tx - 3450) < 210) continue;
     const ty = terrainHeightAt(tx, tz);
     if (ty > 320 || ty < -1.0) continue;
-    const scale = 0.65 + ((i * 23) % 10) * 0.08;
+    const scale = 0.72 + ((i * 23) % 10) * 0.085;
     _dummy.position.set(tx, ty, tz);
     _dummy.rotation.set(0, (i * 0.9) % (Math.PI * 2), 0);
-    _dummy.scale.set(scale * 1.1, scale, scale * 1.1);
+    _dummy.scale.set(scale * 1.15, scale, scale * 1.15);
     _dummy.updateMatrix();
-    broadInst.setMatrixAt(bi, _dummy.matrix);
-    _tmpColor.setHex(broadPalette[i % broadPalette.length]);
-    broadInst.setColorAt(bi, _tmpColor);
+    bushInst.setMatrixAt(bi, _dummy.matrix);
+    _tmpColor.setHex(tallPalette[(i + 2) % tallPalette.length]);
+    bushInst.setColorAt(bi, _tmpColor);
     bi++;
   }
-  broadInst.count = bi;
-  broadInst.instanceMatrix.needsUpdate = true;
-  if (broadInst.instanceColor) broadInst.instanceColor.needsUpdate = true;
-  broadInst.computeBoundingSphere();
-  broadInst.matrixAutoUpdate = false;
-  broadInst.updateMatrix();
-  group.add(broadInst);
+  bushInst.count = bi;
+  bushInst.instanceMatrix.needsUpdate = true;
+  if (bushInst.instanceColor) bushInst.instanceColor.needsUpdate = true;
+  bushInst.computeBoundingSphere();
+  bushInst.matrixAutoUpdate = false;
+  bushInst.updateMatrix();
+  group.add(bushInst);
 
   // 5. Runway, Threshold & Approach Lights (All Instanced for 60 FPS!)
   const edgeLightGeo = track(new THREE.SphereGeometry(0.45, 5, 5));
@@ -946,14 +1021,27 @@ export function buildAirportWorld(
   addNaturalSuburb(1050, 18600, 850, 1900, 120);
   addNaturalSuburb(-850, -19600, 650, 1500, 85);
 
+  const houseWallTex = track(createHouseFacadeTexture(maxAnisotropy));
+  const houseRoofTex = track(createRoofTileTexture(maxAnisotropy));
+
   const houseWallGeo = track(new THREE.BoxGeometry(10, 4.6, 12));
   houseWallGeo.translate(0, 2.3, 0);
-  const houseRoofGeo = track(new THREE.ConeGeometry(8.6, 3.4, 4));
+  const houseRoofGeo = track(new THREE.ConeGeometry(9.6, 3.6, 4));
   houseRoofGeo.rotateY(Math.PI / 4);
-  houseRoofGeo.translate(0, 6.3, 0);
+  houseRoofGeo.translate(0, 6.25, 0);
 
-  const houseWallMat = track(new THREE.MeshLambertMaterial({ color: 0xffffff }));
-  const houseRoofMat = track(new THREE.MeshLambertMaterial({ color: 0xffffff }));
+  const houseWallMat = track(
+    new THREE.MeshLambertMaterial({
+      map: houseWallTex,
+      color: 0xffffff,
+    })
+  );
+  const houseRoofMat = track(
+    new THREE.MeshLambertMaterial({
+      map: houseRoofTex,
+      color: 0xffffff,
+    })
+  );
   const houseWallsInst = new THREE.InstancedMesh(houseWallGeo, houseWallMat, houseSpots.length);
   const houseRoofsInst = new THREE.InstancedMesh(houseRoofGeo, houseRoofMat, houseSpots.length);
 
@@ -1197,6 +1285,72 @@ export function buildAirportWorld(
   precipPoints.frustumCulled = false;
   scene.add(precipPoints);
 
+  // 10. Animated Soaring Vultures (Urubus) & Bird Flocks (3 InstancedMeshes = 60 FPS!)
+  const birdPaths: WorldRig['birdPaths'] = [];
+  // 24 Vultures circling slowly over hills, forests & suburbs
+  for (let i = 0; i < 24; i++) {
+    const side = i % 2 === 0 ? -1 : 1;
+    const cx = side * (420 + (i * 190) % 2100);
+    const cz = -2200 + ((i * 397) % 4400);
+    const cy = Math.max(45, terrainHeightAt(cx, cz)) + 65 + (i % 6) * 28;
+    birdPaths.push({
+      cx,
+      cy,
+      cz,
+      radius: 110 + (i % 5) * 45,
+      speed: 0.14 + (i % 4) * 0.03,
+      phase: i * 0.85,
+      wingScale: 1.55 + (i % 3) * 0.25,
+      flapFreq: 2.8,
+      isVulture: true,
+    });
+  }
+  // 32 Coastal / Field Birds flapping around airfield edge & trees
+  for (let i = 0; i < 32; i++) {
+    const cx = (i % 2 === 0 ? -1 : 1) * (160 + (i * 95) % 950);
+    const cz = -1800 + ((i * 211) % 3600);
+    const cy = Math.max(18, terrainHeightAt(cx, cz)) + 24 + (i % 5) * 12;
+    birdPaths.push({
+      cx,
+      cy,
+      cz,
+      radius: 55 + (i % 4) * 26,
+      speed: 0.26 + (i % 3) * 0.05,
+      phase: i * 0.62,
+      wingScale: 0.72 + (i % 3) * 0.14,
+      flapFreq: 7.5 + (i % 3) * 1.1,
+      isVulture: false,
+    });
+  }
+
+  const birdBodyGeo = track(new THREE.ConeGeometry(0.16, 0.95, 5));
+  birdBodyGeo.rotateX(Math.PI / 2);
+  const birdWingGeoL = track(new THREE.BoxGeometry(0.95, 0.04, 0.36));
+  birdWingGeoL.translate(-0.48, 0, 0);
+  const birdWingGeoR = track(new THREE.BoxGeometry(0.95, 0.04, 0.36));
+  birdWingGeoR.translate(0.48, 0, 0);
+
+  const birdMat = track(new THREE.MeshLambertMaterial({ color: 0xffffff }));
+  const birdCount = birdPaths.length;
+  const birdBodyInst = new THREE.InstancedMesh(birdBodyGeo, birdMat, birdCount);
+  const birdWingLInst = new THREE.InstancedMesh(birdWingGeoL, birdMat, birdCount);
+  const birdWingRInst = new THREE.InstancedMesh(birdWingGeoR, birdMat, birdCount);
+  birdBodyInst.frustumCulled = false;
+  birdWingLInst.frustumCulled = false;
+  birdWingRInst.frustumCulled = false;
+
+  for (let i = 0; i < birdCount; i++) {
+    // Dark charcoal vultures (urubus) vs sunlit white/slate birds
+    _tmpColor.setHex(birdPaths[i].isVulture ? 0x1c1917 : i % 3 === 0 ? 0xf8fafc : 0x64748b);
+    birdBodyInst.setColorAt(i, _tmpColor);
+    birdWingLInst.setColorAt(i, _tmpColor);
+    birdWingRInst.setColorAt(i, _tmpColor);
+  }
+  if (birdBodyInst.instanceColor) birdBodyInst.instanceColor.needsUpdate = true;
+  if (birdWingLInst.instanceColor) birdWingLInst.instanceColor.needsUpdate = true;
+  if (birdWingRInst.instanceColor) birdWingRInst.instanceColor.needsUpdate = true;
+  group.add(birdBodyInst, birdWingLInst, birdWingRInst);
+
   const dispose = () => {
     for (const d of disposables) d.dispose();
   };
@@ -1230,6 +1384,10 @@ export function buildAirportWorld(
     lightningLight,
     boardingGroup,
     boardingPeople,
+    birdBodyInst,
+    birdWingLInst,
+    birdWingRInst,
+    birdPaths,
     isSoftwareGl,
     isMobileViewport,
     dispose,
@@ -1386,6 +1544,44 @@ export function updateAirportWorld(
       p.leftArm.rotation.x = -stride * 0.34;
       p.rightArm.rotation.x = stride * 0.34;
     }
+  }
+
+  // Update Soaring Vultures (Urubus) & Bird Flocks (Zero heap allocations!)
+  const hideBirds = weather.precipitation === 'STORM';
+  world.birdBodyInst.visible = !hideBirds;
+  world.birdWingLInst.visible = !hideBirds;
+  world.birdWingRInst.visible = !hideBirds;
+  if (!hideBirds) {
+    for (let i = 0; i < world.birdPaths.length; i++) {
+      const bp = world.birdPaths[i];
+      const ang = bp.phase + elapsed * bp.speed;
+      const bx = bp.cx + Math.cos(ang) * bp.radius;
+      const bz = bp.cz + Math.sin(ang) * bp.radius;
+      const by = bp.cy + Math.sin(elapsed * 0.7 + bp.phase) * (bp.isVulture ? 4.5 : 2.2);
+      const headingY = -ang;
+      const glideCycle = bp.isVulture ? Math.max(0, Math.sin(elapsed * 0.4 + bp.phase)) : 1;
+      const flap = Math.sin(elapsed * bp.flapFreq + bp.phase) * (bp.isVulture ? 0.36 * glideCycle : 0.62);
+
+      _dummy.position.set(bx, by, bz);
+      _dummy.rotation.set(0, headingY, 0.24);
+      _dummy.scale.setScalar(bp.wingScale);
+      _dummy.updateMatrix();
+      world.birdBodyInst.setMatrixAt(i, _dummy.matrix);
+
+      _wingDummy.position.set(bx, by, bz);
+      _wingDummy.rotation.order = 'YXZ';
+      _wingDummy.rotation.set(0, headingY, 0.24 + flap);
+      _wingDummy.scale.setScalar(bp.wingScale);
+      _wingDummy.updateMatrix();
+      world.birdWingLInst.setMatrixAt(i, _wingDummy.matrix);
+
+      _wingDummy.rotation.set(0, headingY, 0.24 - flap);
+      _wingDummy.updateMatrix();
+      world.birdWingRInst.setMatrixAt(i, _wingDummy.matrix);
+    }
+    world.birdBodyInst.instanceMatrix.needsUpdate = true;
+    world.birdWingLInst.instanceMatrix.needsUpdate = true;
+    world.birdWingRInst.instanceMatrix.needsUpdate = true;
   }
 
   const showPrecip = weather.precipitation !== 'NONE' && weather.precipitationIntensity > 0.05;

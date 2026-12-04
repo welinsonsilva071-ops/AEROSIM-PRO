@@ -361,6 +361,7 @@ export function buildAircraftModel(
       isDoubleDeck: isB747,
       isPropeller: isC172,
       isMilitary,
+      isAirbusMask: isA320 || isE195,
     })
   );
   const tailTex = track(createTailFinTexture(spec.liveryPrimary, spec.liveryAccent, maxAnisotropy));
@@ -685,18 +686,39 @@ export function buildAircraftModel(
     }
   }
 
-  // Exterior Windshield / Bubble Canopy (ONLY on C172, Tucano & Gripen; Airliners & Exec Jets use flush curved fuselage-mapped windshields with ZERO protruding boxes!)
+  // Exterior Windshield / Bubble Canopy with Miniature Seated Pilot (C172, Tucano & Gripen)
   const exteriorWindshieldGroup = new THREE.Group();
+  const addSeatedMiniaturePilot = (pz: number, py: number, hasHelmet: boolean) => {
+    const pilot = new THREE.Group();
+    pilot.position.set(0, py, pz);
+    const suitMat = track(new THREE.MeshLambertMaterial({ color: isMilitary ? 0x334155 : 0x1e3a5f }));
+    const helmetMat = track(new THREE.MeshLambertMaterial({ color: hasHelmet ? 0xe2e8f0 : 0x1c1917 }));
+    const torso = new THREE.Mesh(track(new THREE.CapsuleGeometry(0.14, 0.24, 4, 8)), suitMat);
+    torso.position.y = 0.14;
+    pilot.add(torso);
+    const head = new THREE.Mesh(track(new THREE.SphereGeometry(0.11, 10, 8)), helmetMat);
+    head.position.y = 0.36;
+    pilot.add(head);
+    if (hasHelmet) {
+      const visor = new THREE.Mesh(track(new THREE.BoxGeometry(0.16, 0.08, 0.12)), windshieldMat);
+      visor.position.set(0, 0.37, -0.06);
+      pilot.add(visor);
+    }
+    exteriorWindshieldGroup.add(pilot);
+  };
+
   if (isC172) {
-    const ws = new THREE.Mesh(track(new THREE.BoxGeometry(0.96, 0.44, 0.05)), windshieldMat);
+    const ws = new THREE.Mesh(track(new THREE.BoxGeometry(0.96, 0.44, 0.05)), canopyGlassMat);
     ws.position.set(0, bodyY + 0.54, -fuseLen * 0.24);
     ws.rotation.x = -0.82;
     exteriorWindshieldGroup.add(ws);
 
-    const post = new THREE.Mesh(track(new THREE.BoxGeometry(0.045, 0.46, 0.065)), whitePaintMat);
+    const post = new THREE.Mesh(track(new THREE.BoxGeometry(0.04, 0.46, 0.06)), whitePaintMat);
     post.position.set(0, bodyY + 0.54, -fuseLen * 0.24);
     post.rotation.x = -0.82;
     exteriorWindshieldGroup.add(post);
+
+    addSeatedMiniaturePilot(-fuseLen * 0.14, bodyY + 0.12, false);
   } else if (isTucano || isGripen) {
     const canopyLen = isTucano ? 2.4 : 2.9;
     const canopy = new THREE.Mesh(
@@ -707,6 +729,8 @@ export function buildAircraftModel(
     canopy.scale.set(0.88, 1.0, 0.85);
     canopy.position.set(0, bodyY + fuseRadius * 0.68, -fuseLen * (isGripen ? 0.22 : 0.12));
     exteriorWindshieldGroup.add(canopy);
+
+    addSeatedMiniaturePilot(-fuseLen * (isGripen ? 0.24 : 0.15), bodyY + fuseRadius * 0.52, true);
   }
   exteriorGroup.add(exteriorWindshieldGroup);
 
@@ -1028,7 +1052,7 @@ export function buildAircraftModel(
 
   // 3. Embedded Lofted Vertical Tail Fin + Seamless Dorsal Fillet + Flush Rudder & Horizontal Stabilizers
   const tailZ = fuseLen * 0.38;
-  const vTailBaseY = bodyY + fuseRadius * 0.14;
+  const vTailBaseY = bodyY + fuseRadius * 0.05;
   const vTailH =
     (isC172
       ? 1.52
@@ -1051,7 +1075,7 @@ export function buildAircraftModel(
       : isB777
       ? 9.8
       : 10.6) +
-    fuseRadius * 0.3;
+    fuseRadius * 0.38;
   const vRootC = isC172
     ? 1.42
     : isTucano
@@ -1077,15 +1101,15 @@ export function buildAircraftModel(
   const vSweep = vRootC * (isGripen ? 0.92 : 0.78);
   const vRootLeadZ = tailZ - vRootC * 0.48;
 
-  const vFinGeo = track(createVerticalFinGeometry(vRootC * 0.80, vTipC * 0.80, vSweep, vTailH, fuseRadius * 0.16, 0, 0.80));
+  const vFinGeo = track(createVerticalFinGeometry(vRootC * 0.80, vTipC * 0.80, vSweep, vTailH, fuseRadius * 0.17, 0, 0.80));
   const vTail = new THREE.Mesh(vFinGeo, tailFinMat);
   vTail.position.set(0, vTailBaseY, vRootLeadZ);
   vTail.castShadow = true;
   exteriorGroup.add(vTail);
 
-  const dorsalGeo = track(createVerticalFinGeometry(vRootC * 0.88, vRootC * 0.25, vRootC * 0.52, vTailH * 0.22, fuseRadius * 0.11, 0, 0.45));
+  const dorsalGeo = track(createVerticalFinGeometry(vRootC * 0.94, vRootC * 0.28, vRootC * 0.56, vTailH * 0.25, fuseRadius * 0.13, 0, 0.45));
   const dorsal = new THREE.Mesh(dorsalGeo, whitePaintMat);
-  dorsal.position.set(0, vTailBaseY + fuseRadius * 0.06, vRootLeadZ - vRootC * 0.36);
+  dorsal.position.set(0, vTailBaseY + fuseRadius * 0.02, vRootLeadZ - vRootC * 0.40);
   exteriorGroup.add(dorsal);
 
   const rudder = new THREE.Group();
@@ -1242,10 +1266,23 @@ export function buildAircraftModel(
       core.position.z = len * 0.14;
       engGroup.add(core);
 
-      const exhaustCone = new THREE.Mesh(track(new THREE.ConeGeometry(radius * 0.31, len * 0.34, hasChevron ? 10 : 12)), metalDarkMat);
+      const exhaustCone = new THREE.Mesh(track(new THREE.ConeGeometry(radius * 0.31, len * 0.34, 12)), metalDarkMat);
       exhaustCone.rotation.x = Math.PI / 2;
       exhaustCone.position.z = len * 0.62;
       engGroup.add(exhaustCone);
+
+      if (hasChevron) {
+        // Signature Boeing 747-8 / 777 sawtooth chevron acoustic nozzle petals
+        const petalGeo = track(new THREE.ConeGeometry(radius * 0.16, len * 0.14, 3));
+        petalGeo.rotateX(Math.PI / 2);
+        for (let ch = 0; ch < 12; ch++) {
+          const ang = (ch / 12) * Math.PI * 2;
+          const petal = new THREE.Mesh(petalGeo, whitePaintMat);
+          petal.position.set(Math.cos(ang) * radius * 0.69, Math.sin(ang) * radius * 0.69, len * 0.52);
+          petal.rotation.z = ang;
+          engGroup.add(petal);
+        }
+      }
 
       if (pylonMode === 'underwing') {
         const pylon = new THREE.Mesh(track(new THREE.BoxGeometry(radius * 0.22, radius * 1.05, len * 0.95)), wingMat);
@@ -1360,7 +1397,32 @@ export function buildAircraftModel(
     strut.position.y = -strutLen / 2;
     g.add(strut);
 
+    // Realistic Oleo Torque Scissor Link + Gear Bay Door
+    const torqueLink = new THREE.Mesh(track(new THREE.BoxGeometry(wheelR * 0.12, strutLen * 0.24, wheelR * 0.36)), metalDarkMat);
+    torqueLink.position.set(0, -strutLen * 0.68, wheelR * 0.22);
+    torqueLink.rotation.x = 0.45;
+    g.add(torqueLink);
+
+    if (!isC172) {
+      const gearDoor = new THREE.Mesh(
+        track(new THREE.BoxGeometry(0.06, strutLen * 0.58, wheelR * 1.6)),
+        whitePaintMat
+      );
+      gearDoor.position.set(x >= 0 ? wheelR * 0.65 : -wheelR * 0.65, -strutLen * 0.30, 0);
+      gearDoor.rotation.z = x >= 0 ? -0.14 : 0.14;
+      g.add(gearDoor);
+    }
+
     const tireCount = isB777 && !isNose ? 3 : isB747 && !isNose ? 2 : 1;
+    if (tireCount > 1) {
+      const bogieBeam = new THREE.Mesh(
+        track(new THREE.BoxGeometry(wheelR * 0.26, wheelR * 0.24, tireCount * wheelR * 2.1)),
+        metalDarkMat
+      );
+      bogieBeam.position.set(0, -strutLen, 0);
+      g.add(bogieBeam);
+    }
+
     for (let t = 0; t < tireCount; t++) {
       const offsetZ =
         tireCount === 3
@@ -1527,14 +1589,14 @@ export function buildAircraftModel(
 
   const cockpitShellMat = track(new THREE.MeshLambertMaterial({ color: 0x1e2530 }));
   const glareMat = track(new THREE.MeshLambertMaterial({ color: 0x11161f }));
-  const frameSteelMat = track(new THREE.MeshLambertMaterial({ color: 0x222b38 }));
+  const frameSteelMat = track(new THREE.MeshLambertMaterial({ color: 0x2d3748 }));
   const bezelMat = track(new THREE.MeshLambertMaterial({ color: 0x2a3342 }));
   const yokeMat = track(new THREE.MeshLambertMaterial({ color: 0x0b0f16 }));
   const glassTintMat = track(
     new THREE.MeshBasicMaterial({
       color: 0xbae6fd,
       transparent: true,
-      opacity: 0.055,
+      opacity: 0.045,
       depthWrite: false,
       side: THREE.DoubleSide,
     })
@@ -1547,8 +1609,8 @@ export function buildAircraftModel(
   mainPanel.position.set(0, -0.41, -0.60);
   cockpitGroup.add(mainPanel);
 
-  const glareShield = new THREE.Mesh(track(new THREE.BoxGeometry(1.88, 0.055, 0.52)), glareMat);
-  glareShield.position.set(0, -0.175, -0.56);
+  const glareShield = new THREE.Mesh(track(new THREE.BoxGeometry(1.88, 0.05, 0.52)), glareMat);
+  glareShield.position.set(0, -0.18, -0.56);
   cockpitGroup.add(glareShield);
 
   const screenMat = track(new THREE.MeshBasicMaterial({ map: cockpitCanvasPack.texture }));
@@ -1568,42 +1630,42 @@ export function buildAircraftModel(
   rightConsole.position.set(0.88, -0.5, -0.25);
   cockpitGroup.add(rightConsole);
 
-  // Slim Center Windshield Divider ("Divisa") shifted right of Captain eye (-0.22) so runway centerline is 100% clear!
-  const centerPost = new THREE.Mesh(track(new THREE.BoxGeometry(0.020, 0.64, 0.036)), frameSteelMat);
-  centerPost.position.set(0.08, 0.16, -0.52);
-  centerPost.rotation.x = 0.54;
+  // Sleek Slim Center Windshield Divider ("Divisa") shifted cleanly right of Captain sightline!
+  const centerPost = new THREE.Mesh(track(new THREE.BoxGeometry(0.015, 0.72, 0.026)), frameSteelMat);
+  centerPost.position.set(0.11, 0.18, -0.54);
+  centerPost.rotation.x = 0.56;
   cockpitGroup.add(centerPost);
 
   // Standby Compass tucked high under eyebrow header (never blocking runway!)
-  const compassHousing = new THREE.Mesh(track(new THREE.BoxGeometry(0.048, 0.036, 0.045)), glareMat);
-  compassHousing.position.set(0.08, 0.36, -0.44);
+  const compassHousing = new THREE.Mesh(track(new THREE.BoxGeometry(0.042, 0.030, 0.038)), glareMat);
+  compassHousing.position.set(0.11, 0.41, -0.44);
   cockpitGroup.add(compassHousing);
 
-  // Left & Right Captain/FO Windshield Corner Pillars ("Divisas das Janelas") + Side Frames
+  // Slim Left & Right Windshield Corner Pillars ("Divisas das Janelas") pushed wider for expansive glass view
   for (const [px, pw, pz, rz, ry] of [
-    [-0.48, 0.024, -0.48, -0.06, 0.24],
-    [0.54, 0.024, -0.48, 0.06, -0.24],
-    [-0.78, 0.042, -0.30, -0.14, 0.62],
-    [0.78, 0.042, -0.30, 0.14, -0.62],
-    [-0.92, 0.045, -0.06, -0.12, 1.05],
-    [0.92, 0.045, -0.06, 0.12, -1.05],
+    [-0.55, 0.018, -0.48, -0.06, 0.24],
+    [0.60, 0.018, -0.48, 0.06, -0.24],
+    [-0.84, 0.030, -0.28, -0.14, 0.62],
+    [0.84, 0.030, -0.28, 0.14, -0.62],
+    [-0.96, 0.034, -0.04, -0.12, 1.05],
+    [0.96, 0.034, -0.04, 0.12, -1.05],
   ] as [number, number, number, number, number][]) {
-    const pillar = new THREE.Mesh(track(new THREE.BoxGeometry(pw, 0.68, 0.038)), frameSteelMat);
-    pillar.position.set(px, 0.16, pz);
+    const pillar = new THREE.Mesh(track(new THREE.BoxGeometry(pw, 0.74, 0.028)), frameSteelMat);
+    pillar.position.set(px, 0.18, pz);
     pillar.rotation.order = 'YXZ';
     pillar.rotation.y = ry;
-    pillar.rotation.x = 0.52;
+    pillar.rotation.x = 0.54;
     pillar.rotation.z = rz;
     cockpitGroup.add(pillar);
   }
 
-  // Windshield Upper Eyebrow Header & Overhead Panel
-  const eyebrowBar = new THREE.Mesh(track(new THREE.BoxGeometry(1.80, 0.052, 0.12)), frameSteelMat);
-  eyebrowBar.position.set(0, 0.44, -0.32);
+  // Windshield Upper Eyebrow Header & Overhead Panel (raised high for wide landscape visibility!)
+  const eyebrowBar = new THREE.Mesh(track(new THREE.BoxGeometry(1.88, 0.038, 0.10)), frameSteelMat);
+  eyebrowBar.position.set(0, 0.48, -0.32);
   cockpitGroup.add(eyebrowBar);
 
-  const overheadPanel = new THREE.Mesh(track(new THREE.BoxGeometry(1.56, 0.08, 0.50)), cockpitShellMat);
-  overheadPanel.position.set(0, 0.54, -0.08);
+  const overheadPanel = new THREE.Mesh(track(new THREE.BoxGeometry(1.56, 0.07, 0.50)), cockpitShellMat);
+  overheadPanel.position.set(0, 0.58, -0.08);
   overheadPanel.rotation.x = 0.22;
   cockpitGroup.add(overheadPanel);
 

@@ -11,6 +11,7 @@ import {
   Radio,
   RotateCcw,
   SlidersHorizontal,
+  Smartphone,
   Volume2,
   VolumeX,
   X,
@@ -166,7 +167,30 @@ function FlightSimulatorApp() {
   }, []);
 
   const compactLandscape = viewportMetrics.w > viewportMetrics.h && viewportMetrics.h <= 540;
-  const isPortraitMobile = viewportMetrics.w < 640 && viewportMetrics.h >= viewportMetrics.w;
+  const isPortraitBlocked = viewportMetrics.h > viewportMetrics.w;
+
+  const requestLandscapeLock = useCallback(async () => {
+    try {
+      const docEl = document.documentElement as HTMLElement & {
+        webkitRequestFullscreen?: () => Promise<void>;
+      };
+      if (!document.fullscreenElement) {
+        if (docEl.requestFullscreen) {
+          await docEl.requestFullscreen().catch(() => {});
+        } else if (docEl.webkitRequestFullscreen) {
+          await docEl.webkitRequestFullscreen();
+        }
+      }
+      const orient = screen.orientation as ScreenOrientation & {
+        lock?: (o: string) => Promise<void>;
+      };
+      if (orient && typeof orient.lock === 'function') {
+        await orient.lock('landscape').catch(() => {});
+      }
+    } catch {
+      // Ignore unsupported orientation lock on iOS/Desktop browsers
+    }
+  }, []);
 
   const tilt = useDeviceTilt();
   const tiltRef = useRef(tilt);
@@ -448,11 +472,12 @@ function FlightSimulatorApp() {
 
   const startFlight = useCallback(() => {
     soundEngine.init();
+    void requestLandscapeLock();
     setScreenState('PLAYING');
     if (scenario === 'RUNWAY_18') {
       setShowPreFlightModal(true);
     }
-  }, [scenario]);
+  }, [scenario, requestLandscapeLock]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -742,7 +767,7 @@ function FlightSimulatorApp() {
       {screenState === 'PLAYING' && (
         <header
           className={`shrink-0 bg-[#080c14] border-b border-slate-800 flex items-center justify-between gap-2 z-20 pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] ${
-            compactLandscape ? 'h-8 py-0.5' : 'h-11 sm:px-4'
+            compactLandscape ? 'h-7 py-0' : 'h-10 sm:px-4'
           }`}
         >
           <div className="flex items-center gap-1.5 sm:gap-3 font-mono-tech text-[10px] sm:text-xs min-w-0 truncate">
@@ -1012,274 +1037,171 @@ function FlightSimulatorApp() {
         />
       )}
 
-      {/* PROFESSIONAL AVIATION STUDIO START / HANGAR BRIEFING SCREEN */}
+      {/* OPEN-STAGE 3D HANGAR / GARAGE SCREEN (AIRCRAFT 100% VISIBLE IN CENTER) */}
       {screenState === 'TITLE' && (
-        <div
-          className={`pointer-events-none absolute inset-0 z-30 flex ${
-            isPortraitMobile ? 'flex-col justify-end' : 'flex-row justify-between items-stretch'
-          }`}
-        >
-          {/* Top/Right Transparent Hangar Showcase Area — touch passes straight through to 3D Canvas */}
-          {isPortraitMobile && (
-            <div className="flex-1 min-h-[28dvh] flex items-start justify-between p-3">
-              <div className="bg-[#070b12]/80 border border-slate-700/70 rounded-lg px-2.5 py-1.5">
-                <div className="font-display font-bold text-sm tracking-wider text-white">AEROSIM PRO</div>
-                <div className="text-[10px] font-mono-tech text-amber-300">
-                  {activeBrazilState.icao} · {activeBrazilState.cityName} ({activeBrazilState.uf})
-                </div>
-              </div>
-              <div className="bg-[#070b12]/75 border border-slate-700/60 rounded-lg px-2 py-1 text-[10px] font-mono-tech text-slate-300">
-                Arraste para girar 360°
+        <div className="pointer-events-none absolute inset-0 z-30 flex flex-col justify-between">
+          {/* 1. Slim Top Navigation & Launch Bar */}
+          <div className="pointer-events-auto shrink-0 bg-[#070b12]/90 border-b border-slate-700/80 px-2.5 sm:px-4 py-1.5 flex items-center justify-between gap-2 pl-[max(0.65rem,env(safe-area-inset-left))] pr-[max(0.65rem,env(safe-area-inset-right))]">
+            <div className="flex items-center gap-2 min-w-0">
+              <img
+                src={GAME_ICON_IMG}
+                alt="Ícone AeroSim Pro"
+                referrerPolicy="no-referrer"
+                className="w-8 h-8 rounded-lg border border-amber-400/70 object-cover shrink-0 shadow"
+              />
+              <div className="min-w-0 hidden sm:block">
+                <h1 className="font-display font-bold text-sm sm:text-base tracking-wider text-white truncate leading-tight">
+                  AEROSIM PRO
+                </h1>
+                <p className="text-[9px] font-mono-tech text-amber-300/90 truncate">
+                  {activeBrazilState.icao} · {activeBrazilState.cityName.toUpperCase()} ({activeBrazilState.uf})
+                </p>
               </div>
             </div>
-          )}
 
-          {/* Primary Hangar Briefing Console */}
-          <aside
-            className={`pointer-events-auto flex flex-col bg-[#070b12]/94 border-slate-700/80 shadow-2xl ${
-              isPortraitMobile
-                ? 'max-h-[70dvh] w-full rounded-t-2xl border-t pb-[env(safe-area-inset-bottom)]'
-                : compactLandscape
-                ? 'h-full w-[56%] max-w-[430px] border-r pl-[env(safe-area-inset-left)]'
-                : 'h-full w-full sm:w-[420px] lg:w-[470px] border-r'
-            }`}
-          >
-            {/* Brand & Airport Header */}
-            <div
-              className={`shrink-0 border-b border-slate-800/90 flex items-center justify-between gap-2 ${
-                compactLandscape ? 'px-3 py-2' : 'px-4 sm:px-5 py-3'
-              }`}
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <img
-                  src={GAME_ICON_IMG}
-                  alt="Ícone AeroSim Pro"
-                  referrerPolicy="no-referrer"
-                  className={`${
-                    compactLandscape ? 'w-8 h-8' : 'w-10 h-10'
-                  } rounded-xl border border-amber-400/60 object-cover shrink-0 shadow`}
-                />
-                <div className="min-w-0">
-                  <h1
-                    className={`font-display font-bold tracking-wider text-white truncate ${
-                      compactLandscape ? 'text-base sm:text-lg' : 'text-xl sm:text-2xl'
-                    }`}
-                  >
-                    AEROSIM PRO
-                  </h1>
-                  <p className="text-[10px] font-mono-tech text-amber-300/90 truncate">
-                    {activeBrazilState.icao} · {activeBrazilState.cityName.toUpperCase()} ({activeBrazilState.uf}) ·{' '}
-                    {activeBrazilState.elevationFt} FT
-                  </p>
-                </div>
-              </div>
-              <PWAInstallButton compact />
-            </div>
-
-            {/* Scrollable Configuration Area */}
-            <div
-              className={`flex-1 overflow-y-auto space-y-3 ${
-                compactLandscape ? 'px-3 py-2' : 'px-4 sm:px-5 py-3'
-              }`}
-            >
-              {/* Game Key Art / Home Screen Image */}
-              <div
-                className={`relative w-full rounded-xl overflow-hidden border border-slate-700/80 shadow-lg bg-slate-900 ${
-                  compactLandscape ? 'h-20' : 'h-28 sm:h-36'
-                }`}
+            {/* Brazilian State / Airport Selector */}
+            <div className="flex items-center gap-1.5 flex-1 max-w-xs sm:max-w-sm min-w-0">
+              <MapPin className="w-3.5 h-3.5 text-emerald-400 shrink-0 hidden sm:block" />
+              <select
+                id="brazil-state-select"
+                aria-label="Selecionar Aeroporto no Brasil"
+                value={selectedUf}
+                onChange={(e) => handleSelectState(e.target.value)}
+                className="w-full px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 hover:border-emerald-400 focus:border-amber-400 focus:outline-none text-[11px] sm:text-xs font-medium text-slate-100 truncate"
               >
-                <img
-                  src={GAME_COVER_IMG}
-                  alt="AeroSim Pro — Aeronave sobre montanhas e pista iluminada no Brasil"
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-[#070b12]/90 via-[#070b12]/20 to-transparent flex items-end justify-between px-3 py-2">
-                  <span className="text-[10px] font-mono-tech text-amber-300 font-semibold tracking-wide">
-                    SIMULADOR DE VOO 3D BRASIL · {AIRCRAFT_LIST.length} AERONAVES
-                  </span>
-                  <span className="text-[10px] font-mono-tech text-sky-200 hidden sm:inline">
-                    CABINE &amp; TORRE ATC
-                  </span>
-                </div>
-              </div>
-
-              {/* 1. Brazilian State / Airport */}
-              <div className="space-y-1">
-                <div className="flex items-center justify-between text-[10px] font-mono-tech text-slate-400">
-                  <label htmlFor="brazil-state-select" className="flex items-center gap-1.5">
-                    <MapPin className="w-3.5 h-3.5 text-emerald-400" />
-                    <span>AEROPORTO NO BRASIL (27 ESTADOS)</span>
-                  </label>
-                  <span className="text-emerald-300">
-                    {activeBrazilState.hasCoast ? 'Litoral' : 'Planalto'}
-                  </span>
-                </div>
-                <select
-                  id="brazil-state-select"
-                  value={selectedUf}
-                  onChange={(e) => handleSelectState(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 hover:border-emerald-400 focus:border-amber-400 focus:outline-none text-xs font-medium text-slate-100"
-                >
-                  {BRAZIL_STATES.map((st) => (
-                    <option key={st.uf} value={st.uf}>
-                      {st.uf} — {st.stateName} · {st.cityName} ({st.icao})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* 2. Fleet Selection */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-[10px] font-mono-tech text-slate-400">
-                  <span>AERONAVE SELECIONADA</span>
-                  <span className="text-sky-300 font-semibold">
-                    {spec.shortName} · Máx {Math.round(spec.vneSpeedKt * 1.852)} km/h
-                  </span>
-                </div>
-                <div
-                  className={`grid gap-1.5 overflow-y-auto pr-0.5 ${
-                    compactLandscape
-                      ? 'grid-cols-2 max-h-28'
-                      : 'grid-cols-2 sm:grid-cols-2 max-h-44 sm:max-h-52'
-                  }`}
-                >
-                  {AIRCRAFT_LIST.map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => handleSelectAircraft(item.id)}
-                      className={`p-2 rounded-lg border text-left transition-colors ${
-                        aircraftId === item.id
-                          ? 'bg-amber-500/20 border-amber-400 text-white shadow-[0_0_0_1px_rgba(251,191,36,0.35)]'
-                          : 'bg-slate-900/90 border-slate-800 text-slate-300 hover:border-slate-600'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="font-display font-semibold text-xs truncate">{item.shortName}</span>
-                        <span className="text-[9px] font-mono-tech text-amber-300 shrink-0">{item.category}</span>
-                      </div>
-                      <div className="flex items-center justify-between gap-1 mt-0.5 text-[10px] text-slate-400">
-                        <span className="truncate">{item.name}</span>
-                        <span className="font-mono-tech text-sky-300/90 shrink-0">
-                          {Math.round(item.vneSpeedKt * 1.852)}km/h
-                        </span>
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* 3. Position & Weather */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div className="space-y-1">
-                  <div className="text-[10px] font-mono-tech text-slate-400">POSIÇÃO INICIAL</div>
-                  <div className="flex flex-col gap-1">
-                    {[
-                      { id: 'RUNWAY_18' as StartScenario, label: 'Decolagem · Pista 18' },
-                      { id: 'APPROACH_18' as StartScenario, label: 'Pouso ILS · Pista 18' },
-                      { id: 'APPROACH_36' as StartScenario, label: 'Pouso ILS · Pista 36' },
-                    ].map((sc) => (
-                      <button
-                        key={sc.id}
-                        type="button"
-                        onClick={() => handleSelectScenario(sc.id)}
-                        className={`px-2.5 py-1.5 rounded border text-[11px] text-left font-medium ${
-                          scenario === sc.id
-                            ? 'bg-sky-500/20 border-sky-400 text-sky-200'
-                            : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200'
-                        }`}
-                      >
-                        {sc.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="space-y-1">
-                  <div className="text-[10px] font-mono-tech text-slate-400">METEOROLOGIA</div>
-                  <div className="grid grid-cols-2 gap-1">
-                    {(
-                      [
-                        ['CAVOK', 'Céu Claro'],
-                        ['CROSSWIND', 'Vento'],
-                        ['STORM', 'Tempestade'],
-                        ['FOG_CAT3', 'Nevoeiro'],
-                      ] as [WeatherPresetId, string][]
-                    ).map(([id, label]) => (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() => {
-                          const nw = createDefaultWeather(id);
-                          weatherRef.current = nw;
-                          setWeatherUi(nw);
-                        }}
-                        className={`px-2 py-1.5 rounded border text-[11px] font-medium truncate ${
-                          weatherUi.preset === id
-                            ? 'bg-sky-500/20 border-sky-400 text-sky-200'
-                            : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
+                {BRAZIL_STATES.map((st) => (
+                  <option key={st.uf} value={st.uf}>
+                    {st.uf} · {st.cityName} ({st.icao})
+                  </option>
+                ))}
+              </select>
             </div>
 
-            {/* Sticky Launch Footer (Always visible without scrolling past bottom) */}
-            <div
-              className={`shrink-0 border-t border-slate-800/90 bg-[#070b12]/95 flex items-center justify-between gap-2 ${
-                compactLandscape ? 'px-3 py-2' : 'px-4 sm:px-5 py-3'
-              }`}
-            >
-              <div className="text-[10px] font-mono-tech text-slate-400 hidden sm:block truncate">
-                {spec.engines} motor(es) · Enverg. {spec.wingspanM}m
-              </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <img
+                src={GAME_COVER_IMG}
+                alt="AeroSim Pro Capa"
+                referrerPolicy="no-referrer"
+                className="hidden md:block w-14 h-8 rounded border border-slate-700 object-cover shrink-0"
+              />
+              <PWAInstallButton compact />
               <button
                 type="button"
                 onClick={startFlight}
-                className={`w-full sm:w-auto flex-1 sm:flex-none inline-flex items-center justify-center gap-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-display font-bold tracking-wide transition-colors cursor-pointer ${
-                  compactLandscape ? 'px-5 py-2 text-sm' : 'px-6 py-3 text-base'
-                }`}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-display font-bold tracking-wide px-3.5 sm:px-5 py-1.5 text-xs sm:text-sm transition-colors cursor-pointer shadow"
               >
-                <Play className="w-4 h-4 fill-current" />
+                <Play className="w-3.5 h-3.5 fill-current" />
                 <span>Iniciar Voo</span>
               </button>
             </div>
-          </aside>
+          </div>
 
-          {/* Right Open 3D Runway Showcase Telemetry Strip (Tablet/Desktop/Landscape) */}
-          {!isPortraitMobile && (
-            <div className="flex-1 flex flex-col justify-between items-end p-3 sm:p-6 pr-[max(0.75rem,env(safe-area-inset-right))]">
-              <div className="bg-[#070b12]/75 border border-slate-700/60 rounded-lg px-3 py-1.5 text-[11px] font-mono-tech text-slate-300">
-                Arraste o avião para girar 360° · Pinça / Scroll para zoom
+          {/* 2. Wide Open Center 3D Aircraft Showcase (Zero Panels Covering the Plane!) */}
+          <div className="flex-1 relative flex items-start justify-between p-2 sm:p-4 pl-[max(0.65rem,env(safe-area-inset-left))] pr-[max(0.65rem,env(safe-area-inset-right))]">
+            <div className="bg-[#070b12]/78 border border-slate-700/70 rounded-lg px-2.5 py-1.5 font-mono-tech text-[10px] text-slate-200 max-w-[270px] sm:max-w-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-display font-bold text-amber-400 text-xs sm:text-sm truncate">
+                  {spec.name}
+                </span>
+                <span className="text-sky-300 font-semibold shrink-0">{spec.category}</span>
               </div>
-
-              <div className="bg-[#070b12]/85 border border-slate-700/70 rounded-xl px-4 py-2.5 font-mono-tech text-[11px] text-slate-200 space-y-1 max-w-sm">
-                <div className="flex items-center justify-between gap-4">
-                  <span className="font-display font-bold text-amber-400 text-sm">{spec.name}</span>
-                  <span className="text-sky-300 font-semibold">{spec.category}</span>
-                </div>
-                <div className="grid grid-cols-3 gap-3 pt-1 border-t border-slate-800 text-[10px]">
-                  <div>
-                    <div className="text-slate-400">CRUZEIRO</div>
-                    <div className="text-slate-100 font-bold">{Math.round(spec.cruiseSpeedKt * 1.852)} km/h</div>
-                  </div>
-                  <div>
-                    <div className="text-slate-400">VEL. MÁX</div>
-                    <div className="text-sky-300 font-bold">{Math.round(spec.vneSpeedKt * 1.852)} km/h</div>
-                  </div>
-                  <div>
-                    <div className="text-slate-400">ENVERGADURA</div>
-                    <div className="text-emerald-300 font-bold">{spec.wingspanM} m</div>
-                  </div>
-                </div>
+              <div className="flex items-center gap-2.5 text-[9px] text-slate-300 mt-0.5 tabular-nums">
+                <span>Cruzeiro {Math.round(spec.cruiseSpeedKt * 1.852)} km/h</span>
+                <span className="text-sky-300">Máx {Math.round(spec.vneSpeedKt * 1.852)} km/h</span>
+                <span className="text-emerald-300">{spec.wingspanM}m</span>
               </div>
             </div>
-          )}
+
+            <div className="bg-[#070b12]/72 border border-slate-700/60 rounded-lg px-2.5 py-1 text-[10px] font-mono-tech text-slate-300">
+              Arraste 360° · Pinça Zoom
+            </div>
+          </div>
+
+          {/* 3. Sleek Bottom Garage Dock: Horizontal Aircraft Carousel + Start Position & Weather */}
+          <div className="pointer-events-auto shrink-0 bg-[#070b12]/92 border-t border-slate-700/80 px-2.5 sm:px-4 py-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] pl-[max(0.65rem,env(safe-area-inset-left))] pr-[max(0.65rem,env(safe-area-inset-right))] flex flex-col gap-1.5">
+            {/* Horizontal Aircraft Fleet Carousel */}
+            <div className="flex items-stretch gap-1.5 overflow-x-auto no-scrollbar">
+              {AIRCRAFT_LIST.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleSelectAircraft(item.id)}
+                  className={`shrink-0 w-[138px] sm:w-[158px] px-2 py-1.5 rounded-lg border text-left transition-colors ${
+                    aircraftId === item.id
+                      ? 'bg-amber-500/22 border-amber-400 text-white shadow-[0_0_0_1px_rgba(251,191,36,0.4)]'
+                      : 'bg-slate-900/90 border-slate-800 text-slate-300 hover:border-slate-600'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="font-display font-bold text-[11px] sm:text-xs truncate">
+                      {item.shortName}
+                    </span>
+                    <span className="text-[8px] font-mono-tech text-amber-300 shrink-0">{item.category}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-1 mt-0.5 text-[9px] text-slate-400">
+                    <span className="truncate">{item.name}</span>
+                    <span className="font-mono-tech text-sky-300/90 shrink-0">
+                      {Math.round(item.vneSpeedKt * 1.852)}
+                    </span>
+                  </div>
+                </button>
+              ))}
+            </div>
+
+            {/* Compact Position & Weather Strip */}
+            <div className="flex items-center justify-between gap-2 overflow-x-auto no-scrollbar text-[10px] font-mono-tech">
+              <div className="flex items-center gap-1 shrink-0">
+                <span className="text-slate-400 mr-0.5">POSIÇÃO:</span>
+                {[
+                  { id: 'RUNWAY_18' as StartScenario, label: 'Pista 18' },
+                  { id: 'APPROACH_18' as StartScenario, label: 'ILS 18' },
+                  { id: 'APPROACH_36' as StartScenario, label: 'ILS 36' },
+                ].map((sc) => (
+                  <button
+                    key={sc.id}
+                    type="button"
+                    onClick={() => handleSelectScenario(sc.id)}
+                    className={`px-2 py-1 rounded border font-medium whitespace-nowrap ${
+                      scenario === sc.id
+                        ? 'bg-sky-500/25 border-sky-400 text-sky-200'
+                        : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {sc.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-1 shrink-0">
+                <span className="text-slate-400 mr-0.5">CLIMA:</span>
+                {(
+                  [
+                    ['CAVOK', 'Céu Claro'],
+                    ['CROSSWIND', 'Vento'],
+                    ['STORM', 'Tempestade'],
+                    ['FOG_CAT3', 'Nevoeiro'],
+                  ] as [WeatherPresetId, string][]
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => {
+                      const nw = createDefaultWeather(id);
+                      weatherRef.current = nw;
+                      setWeatherUi(nw);
+                    }}
+                    className={`px-2 py-1 rounded border font-medium whitespace-nowrap ${
+                      weatherUi.preset === id
+                        ? 'bg-sky-500/25 border-sky-400 text-sky-200'
+                        : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
         </div>
       )}
 
@@ -1487,6 +1409,36 @@ function FlightSimulatorApp() {
           weather={weatherUi}
           onClose={() => setShowLogModal(false)}
         />
+      )}
+
+      {/* ALWAYS-LANDSCAPE ENFORCEMENT OVERLAY (BLOCKS PORTRAIT USE) */}
+      {isPortraitBlocked && (
+        <div className="fixed inset-0 z-50 bg-[#070b12] flex flex-col items-center justify-center p-6 text-center text-slate-100 gap-5">
+          <img
+            src={GAME_ICON_IMG}
+            alt="AeroSim Pro"
+            referrerPolicy="no-referrer"
+            className="w-16 h-16 rounded-2xl border-2 border-amber-400/80 object-cover shadow-xl"
+          />
+          <div className="w-16 h-10 rounded-xl border-2 border-sky-400 flex items-center justify-center bg-slate-900">
+            <Smartphone className="w-6 h-6 text-amber-400 rotate-90" />
+          </div>
+          <div className="max-w-xs space-y-2">
+            <h2 className="font-display text-xl font-bold tracking-wide text-white">
+              MODO PAISAGEM OBRIGATÓRIO
+            </h2>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Deite o aparelho na horizontal (tela inclinada) para visualizar o hangar 3D e pilotar o AeroSim Pro.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void requestLandscapeLock()}
+            className="px-5 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-display font-bold text-sm shadow-lg"
+          >
+            Ativar Tela Cheia Horizontal
+          </button>
+        </div>
       )}
 
       <OfflineIndicator />

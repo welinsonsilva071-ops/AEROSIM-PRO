@@ -533,19 +533,23 @@ export const FlightSimViewport: React.FC<FlightSimViewportProps> = React.memo(({
       let desiredNear = camera.near;
 
       if (screenStateRef.current === 'TITLE') {
-        const titleAngle = elapsed * 0.1 + 0.68 + titleAngleOffsetRef.current;
-        const dist = orbitDistRef.current;
-        const elev = Math.max(0.08, orbitElevRef.current);
+        const titleAngle = elapsed * 0.1 + 0.72 + titleAngleOffsetRef.current;
+        const dist = orbitDistRef.current * 0.94;
+        const elev = Math.max(0.08, orbitElevRef.current * 0.86);
         _camTargetPos.set(
           _aircraftPos.x + Math.cos(elev) * Math.sin(titleAngle) * dist,
-          Math.max(2.0, _aircraftPos.y + curSpec.gearHeightM + Math.sin(elev) * dist * 0.68),
+          Math.max(2.0, _aircraftPos.y + curSpec.gearHeightM + Math.sin(elev) * dist * 0.62),
           _aircraftPos.z + Math.cos(elev) * Math.cos(titleAngle) * dist
         );
-        _camLookTarget.set(_aircraftPos.x, _aircraftPos.y + curSpec.gearHeightM + 1.2, _aircraftPos.z);
+        _camLookTarget.set(
+          _aircraftPos.x,
+          _aircraftPos.y + curSpec.gearHeightM + curSpec.wingspanM * 0.015,
+          _aircraftPos.z
+        );
         camera.up.set(0, 1, 0);
         camera.position.copy(_camTargetPos);
         camera.lookAt(_camLookTarget);
-        desiredFov = 48;
+        desiredFov = 46;
         desiredNear = 1.0;
       } else {
         const mode = cameraModeRef.current;
@@ -554,10 +558,10 @@ export const FlightSimViewport: React.FC<FlightSimViewportProps> = React.memo(({
         const cosH = Math.cos(hdgRad);
 
         if (mode === 'cockpit') {
-          // Captain eye seated slightly left of center divider ("divisa") with crystal-clear runway view!
+          // Captain eye seated slightly left of center divider ("divisa") with panoramic runway view!
           const [ox, oy, oz] = curSpec.cockpitOffset;
           const eyeX = ox - 0.20;
-          const eyeY = curSpec.gearHeightM + oy + 0.24;
+          const eyeY = curSpec.gearHeightM + oy + 0.26;
           const eyeZ = oz + 0.04;
           _offsetVec.set(eyeX, eyeY, eyeZ).applyQuaternion(_quat).add(_aircraftPos);
 
@@ -572,7 +576,7 @@ export const FlightSimViewport: React.FC<FlightSimViewportProps> = React.memo(({
           camera.up.set(0, 1, 0);
           camera.position.copy(_offsetVec);
           camera.lookAt(_lookOffset);
-          desiredFov = 66;
+          desiredFov = 68;
           desiredNear = 0.12;
         } else if (mode === 'instruments') {
           const [ox, oy, oz] = curSpec.cockpitOffset;

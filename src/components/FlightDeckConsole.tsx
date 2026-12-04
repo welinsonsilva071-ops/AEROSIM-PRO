@@ -114,11 +114,15 @@ export const FlightDeckConsole: React.FC<FlightDeckConsoleProps> = ({
   };
 
   return (
-    <div className="shrink-0 w-full bg-gradient-to-b from-[#1a2230] via-[#0e141f] to-[#070a10] border-t-2 border-slate-500/70 select-none text-slate-100 shadow-[0_-10px_28px_rgba(0,0,0,0.75)] pb-[env(safe-area-inset-bottom)]">
+    <div
+      className={`shrink-0 w-full bg-gradient-to-b from-[#1a2230] via-[#0e141f] to-[#070a10] border-t-2 border-slate-500/70 select-none text-slate-100 shadow-[0_-10px_28px_rgba(0,0,0,0.75)] pb-[env(safe-area-inset-bottom)] ${
+        compactLandscape ? 'max-h-[44dvh]' : ''
+      }`}
+    >
       {/* SOPHISTICATED GLARESHIELD MCP BAR (AUTOPILOT, LIGHTS & FUEL JETTISON) */}
       <div
-        className={`flex items-center justify-between gap-1.5 px-2 sm:px-3 bg-gradient-to-r from-[#101723] via-[#172031] to-[#101723] border-b border-slate-700/90 font-mono-tech text-[10px] overflow-x-auto no-scrollbar ${
-          compactLandscape ? 'py-1' : 'py-1.5'
+        className={`flex items-center justify-between gap-1 px-2 sm:px-3 bg-gradient-to-r from-[#101723] via-[#172031] to-[#101723] border-b border-slate-700/90 font-mono-tech overflow-x-auto no-scrollbar ${
+          compactLandscape ? 'py-0.5 text-[9px]' : 'py-1.5 text-[10px]'
         }`}
       >
         {/* Autopilot MCP Controls */}
@@ -379,14 +383,14 @@ export const FlightDeckConsole: React.FC<FlightDeckConsoleProps> = ({
       <div
         className={`grid items-stretch ${
           compactLandscape
-            ? 'grid-cols-[204px_1fr_200px] gap-1.5 px-2 py-1'
+            ? 'grid-cols-[176px_1fr_174px] gap-1 px-1.5 py-0.5'
             : 'grid-cols-[118px_1fr_102px] sm:grid-cols-[248px_1fr_220px] lg:grid-cols-[310px_1fr_270px] gap-1.5 sm:gap-3 px-1.5 sm:px-4 py-1.5 sm:py-2'
         }`}
       >
         {/* LEFT PEDESTAL ZONE: MANETE DE POTÊNCIA + MANETE DE FLAPS */}
         <div
           className={`bg-[#080c13] border border-slate-700/90 rounded-lg flex items-stretch shadow-inner ${
-            compactLandscape ? 'p-1.5 gap-1.5' : 'p-1.5 sm:p-2 gap-1.5 sm:gap-2'
+            compactLandscape ? 'p-1 gap-1' : 'p-1.5 sm:p-2 gap-1.5 sm:gap-2'
           }`}
         >
           {/* Throttle Lever */}
@@ -422,7 +426,7 @@ export const FlightDeckConsole: React.FC<FlightDeckConsoleProps> = ({
                   throttleDragging.current = false;
                 }}
                 className={`relative rounded-md bg-slate-950 border border-slate-600 cursor-ns-resize touch-none flex justify-center overflow-visible ${
-                  compactLandscape ? 'w-10 h-[62px]' : 'w-10 sm:w-11 h-24 sm:h-28'
+                  compactLandscape ? 'w-9 h-[50px]' : 'w-10 sm:w-11 h-24 sm:h-28'
                 }`}
               >
                 <div className="w-1 h-full bg-slate-800 mx-0.5 rounded" />
@@ -434,7 +438,7 @@ export const FlightDeckConsole: React.FC<FlightDeckConsoleProps> = ({
 
                 <div
                   className={`absolute -left-1.5 -right-1.5 rounded bg-gradient-to-b from-slate-100 via-slate-300 to-slate-500 border-2 border-slate-950 shadow-lg flex items-center justify-center pointer-events-none ${
-                    compactLandscape ? 'h-5 -mb-2.5' : 'h-6 sm:h-7 -mb-3 sm:-mb-3.5'
+                    compactLandscape ? 'h-4 -mb-2' : 'h-6 sm:h-7 -mb-3 sm:-mb-3.5'
                   }`}
                   style={{ bottom: `${throttlePct}%` }}
                 >
@@ -474,7 +478,7 @@ export const FlightDeckConsole: React.FC<FlightDeckConsoleProps> = ({
           </div>
 
           {/* Physical Gated Flaps Lever (Manete de Flaps - Drag Detents UP..FULL) */}
-          <div className="flex flex-col items-center justify-between flex-1 min-w-0 border-l border-slate-800/90 pl-1.5">
+          <div className="flex flex-col items-center justify-between flex-1 min-w-0 border-l border-slate-800/90 pl-1">
             <div className="text-[9px] sm:text-[10px] font-mono-tech text-sky-300 font-semibold tracking-tight text-center whitespace-nowrap">
               FLAPS
             </div>
@@ -482,7 +486,7 @@ export const FlightDeckConsole: React.FC<FlightDeckConsoleProps> = ({
             <div className="flex items-center justify-center gap-1 my-0.5 flex-1">
               <div
                 className={`flex flex-col justify-between text-[8px] font-mono-tech text-slate-400 text-right ${
-                  compactLandscape ? 'h-[62px]' : 'h-24 sm:h-28'
+                  compactLandscape ? 'h-[50px]' : 'h-24 sm:h-28'
                 }`}
               >
                 <span className={switches.flapsDetent === 0 ? 'text-emerald-300 font-bold' : ''}>UP</span>
@@ -509,7 +513,7 @@ export const FlightDeckConsole: React.FC<FlightDeckConsoleProps> = ({
                   flapsDragging.current = false;
                 }}
                 className={`relative rounded-md bg-slate-950 border border-slate-600 cursor-ns-resize touch-none flex justify-center overflow-visible ${
-                  compactLandscape ? 'w-8 h-[62px]' : 'w-8 sm:w-9 h-24 sm:h-28'
+                  compactLandscape ? 'w-7 h-[50px]' : 'w-8 sm:w-9 h-24 sm:h-28'
                 }`}
                 title="Arraste a Manete de Flaps (UP até FULL)"
               >
@@ -530,7 +534,7 @@ export const FlightDeckConsole: React.FC<FlightDeckConsoleProps> = ({
                 {/* White/Amber Physical Flaps Handle */}
                 <div
                   className={`absolute -left-1.5 -right-1.5 rounded bg-gradient-to-b from-white via-slate-200 to-slate-400 border-2 border-slate-950 shadow-lg flex items-center justify-center pointer-events-none transition-[top] duration-75 ${
-                    compactLandscape ? 'h-4 -mt-2' : 'h-5 -mt-2.5'
+                    compactLandscape ? 'h-3.5 -mt-1.5' : 'h-5 -mt-2.5'
                   }`}
                   style={{ top: `${switches.flapsDetent * 25}%` }}
                 >
@@ -593,10 +597,10 @@ export const FlightDeckConsole: React.FC<FlightDeckConsoleProps> = ({
         {/* CENTER ZONE: GLASS PFD + EICAS + GIROSCÓPIO + TREM/SPL/FREIO */}
         <div
           className={`bg-[#080c13] border border-slate-700/90 rounded-lg flex flex-col justify-between min-w-0 shadow-inner ${
-            compactLandscape ? 'p-1.5 gap-1' : 'p-1.5 sm:p-2 gap-1.5'
+            compactLandscape ? 'p-1 gap-1' : 'p-1.5 sm:p-2 gap-1.5'
           }`}
         >
-          <div className={`flex items-stretch gap-2 flex-1 ${compactLandscape ? 'min-h-[54px]' : 'min-h-[68px]'}`}>
+          <div className={`flex items-stretch gap-2 flex-1 ${compactLandscape ? 'h-[52px]' : 'min-h-[68px]'}`}>
             <div className="relative flex-1 bg-slate-950 border border-slate-800 rounded overflow-hidden">
               {powered ? (
                 <svg viewBox="0 0 220 88" className="w-full h-full block" preserveAspectRatio="xMidYMid meet">
@@ -683,7 +687,9 @@ export const FlightDeckConsole: React.FC<FlightDeckConsoleProps> = ({
             }`}
           >
             {/* Phone Tilt Gyroscope Control */}
-            <div className={`${compactLandscape ? 'min-h-[28px]' : 'min-h-[34px]'} flex items-stretch gap-1`}>
+            <div
+              className={`${compactLandscape ? 'min-h-[24px]' : 'min-h-[34px]'} flex items-stretch gap-1`}
+            >
               <button
                 type="button"
                 onClick={() => void tilt.toggleTilt()}
@@ -714,7 +720,7 @@ export const FlightDeckConsole: React.FC<FlightDeckConsoleProps> = ({
               type="button"
               disabled={!spec.retractableGear}
               onClick={() => onUpdateSwitches({ gearDown: !switches.gearDown })}
-              className={`${compactLandscape ? 'min-h-[28px]' : 'min-h-[34px]'} px-1.5 rounded border flex items-center justify-center gap-1 font-semibold ${
+              className={`${compactLandscape ? 'min-h-[24px]' : 'min-h-[34px]'} px-1.5 rounded border flex items-center justify-center gap-1 font-semibold ${
                 !spec.retractableGear
                   ? 'bg-slate-900/40 border-slate-800 text-slate-500'
                   : switches.gearDown
@@ -727,7 +733,7 @@ export const FlightDeckConsole: React.FC<FlightDeckConsoleProps> = ({
             </button>
 
             {/* Spoilers + Parking Brake */}
-            <div className={`${compactLandscape ? 'min-h-[28px]' : 'min-h-[34px]'} grid grid-cols-2 gap-1`}>
+            <div className={`${compactLandscape ? 'min-h-[24px]' : 'min-h-[34px]'} grid grid-cols-2 gap-1`}>
               <button
                 type="button"
                 disabled={!spec.hasSpoilers}
@@ -768,7 +774,7 @@ export const FlightDeckConsole: React.FC<FlightDeckConsoleProps> = ({
         {/* RIGHT ZONE: MANCHE FIXO (ALWAYS LOCKED IN PLACE) */}
         <div
           className={`bg-[#080c13] border border-slate-700/90 rounded-lg flex items-center justify-center shadow-inner ${
-            compactLandscape ? 'p-1.5 gap-1.5' : 'p-1.5 sm:p-2 gap-2'
+            compactLandscape ? 'p-1 gap-1' : 'p-1.5 sm:p-2 gap-2'
           }`}
         >
           <div className="flex flex-col items-center justify-between h-full w-full sm:w-auto">
@@ -795,7 +801,7 @@ export const FlightDeckConsole: React.FC<FlightDeckConsoleProps> = ({
                 onSetStick({ pitch: 0, roll: 0 });
               }}
               className={`relative rounded-full bg-[#06090f] border-2 border-slate-500 touch-none cursor-grab active:cursor-grabbing shadow-inner ${
-                compactLandscape ? 'w-[66px] h-[66px]' : 'w-20 h-20 sm:w-28 sm:h-28'
+                compactLandscape ? 'w-[54px] h-[54px]' : 'w-20 h-20 sm:w-28 sm:h-28'
               }`}
             >
               <div className="absolute inset-x-2 top-1/2 h-px bg-slate-800 pointer-events-none" />
@@ -853,7 +859,7 @@ export const FlightDeckConsole: React.FC<FlightDeckConsoleProps> = ({
           {/* Quick Pitch Buttons beside Fixed Yoke (Landscape mobile & Desktop) */}
           <div
             className={`hidden sm:flex flex-col justify-between h-full gap-1 font-mono-tech text-[9px] ${
-              compactLandscape ? 'w-16' : 'w-22'
+              compactLandscape ? 'w-14' : 'w-22'
             }`}
           >
             <button
