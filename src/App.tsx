@@ -23,9 +23,13 @@ import { FlightDeckConsole } from './components/FlightDeckConsole';
 import { FlightLogModal } from './components/FlightLogModal';
 import { FlightSimViewport } from './components/FlightSimViewport';
 import { PreFlightModal } from './components/PreFlightModal';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { RemoteControlPanel } from './components/RemoteControlPanel';
 import { RemoteTransmitterPage } from './components/RemoteTransmitterPage';
 import { WeatherPanel } from './components/WeatherPanel';
+
+const GAME_ICON_IMG = '/src/assets/images/aerosim_app_icon_1796396719298.jpg';
+const GAME_COVER_IMG = '/src/assets/images/aerosim_cover_art_1796396719154.jpg';
 import { AIRCRAFT_CATALOG, AIRCRAFT_LIST } from './data/aircraft';
 import { AIRPORT_INFO, setActiveBrazilianState, WEATHER_PRESETS } from './data/airport';
 import { BRAZIL_STATES, BRAZIL_STATES_MAP } from './data/brazilStates';
@@ -1043,25 +1047,22 @@ function FlightSimulatorApp() {
             {/* Brand & Airport Header */}
             <div
               className={`shrink-0 border-b border-slate-800/90 flex items-center justify-between gap-2 ${
-                compactLandscape ? 'px-3 py-2' : 'px-4 sm:px-5 py-3.5'
+                compactLandscape ? 'px-3 py-2' : 'px-4 sm:px-5 py-3'
               }`}
             >
               <div className="flex items-center gap-2.5 min-w-0">
-                <svg
-                  viewBox="0 0 48 48"
-                  className={`${compactLandscape ? 'w-8 h-8' : 'w-10 h-10'} text-amber-400 shrink-0`}
-                  aria-hidden="true"
-                >
-                  <rect x="2" y="2" width="44" height="44" rx="10" fill="#0f172a" stroke="#f59e0b" strokeWidth="2" />
-                  <path
-                    d="M24 9 L28 21 L40 25 L40 28 L28 26 L27 35 L32 38 L32 40 L24 38.5 L16 40 L16 38 L21 35 L20 26 L8 28 L8 25 L20 21 Z"
-                    fill="currentColor"
-                  />
-                </svg>
+                <img
+                  src={GAME_ICON_IMG}
+                  alt="Ícone AeroSim Pro"
+                  referrerPolicy="no-referrer"
+                  className={`${
+                    compactLandscape ? 'w-8 h-8' : 'w-10 h-10'
+                  } rounded-xl border border-amber-400/60 object-cover shrink-0 shadow`}
+                />
                 <div className="min-w-0">
                   <h1
                     className={`font-display font-bold tracking-wider text-white truncate ${
-                      compactLandscape ? 'text-lg' : 'text-xl sm:text-2xl'
+                      compactLandscape ? 'text-base sm:text-lg' : 'text-xl sm:text-2xl'
                     }`}
                   >
                     AEROSIM PRO
@@ -1072,18 +1073,37 @@ function FlightSimulatorApp() {
                   </p>
                 </div>
               </div>
-              <div className="text-right shrink-0 hidden sm:block">
-                <div className="text-[10px] font-mono-tech text-slate-400">FROTA BRASIL</div>
-                <div className="text-xs font-mono-tech text-sky-300 font-semibold">{AIRCRAFT_LIST.length} AERONAVES</div>
-              </div>
+              <PWAInstallButton compact />
             </div>
 
             {/* Scrollable Configuration Area */}
             <div
               className={`flex-1 overflow-y-auto space-y-3 ${
-                compactLandscape ? 'px-3 py-2' : 'px-4 sm:px-5 py-3.5'
+                compactLandscape ? 'px-3 py-2' : 'px-4 sm:px-5 py-3'
               }`}
             >
+              {/* Game Key Art / Home Screen Image */}
+              <div
+                className={`relative w-full rounded-xl overflow-hidden border border-slate-700/80 shadow-lg bg-slate-900 ${
+                  compactLandscape ? 'h-20' : 'h-28 sm:h-36'
+                }`}
+              >
+                <img
+                  src={GAME_COVER_IMG}
+                  alt="AeroSim Pro — Aeronave sobre montanhas e pista iluminada no Brasil"
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-[#070b12]/90 via-[#070b12]/20 to-transparent flex items-end justify-between px-3 py-2">
+                  <span className="text-[10px] font-mono-tech text-amber-300 font-semibold tracking-wide">
+                    SIMULADOR DE VOO 3D BRASIL · {AIRCRAFT_LIST.length} AERONAVES
+                  </span>
+                  <span className="text-[10px] font-mono-tech text-sky-200 hidden sm:inline">
+                    CABINE &amp; TORRE ATC
+                  </span>
+                </div>
+              </div>
+
               {/* 1. Brazilian State / Airport */}
               <div className="space-y-1">
                 <div className="flex items-center justify-between text-[10px] font-mono-tech text-slate-400">
@@ -1443,6 +1463,7 @@ function FlightSimulatorApp() {
                 <RotateCcw className="w-4 h-4" />
                 <span>Reiniciar Cenário</span>
               </button>
+              <PWAInstallButton fullWidth />
               <button
                 type="button"
                 onClick={() => {
@@ -1467,6 +1488,8 @@ function FlightSimulatorApp() {
           onClose={() => setShowLogModal(false)}
         />
       )}
+
+      <OfflineIndicator />
     </div>
   );
 }
