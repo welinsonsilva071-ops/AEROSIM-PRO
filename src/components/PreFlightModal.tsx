@@ -111,7 +111,7 @@ export const PreFlightModal: React.FC<PreFlightModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-2 sm:p-4">
-      <div className="w-full max-w-4xl max-h-[92dvh] overflow-y-auto bg-[#0b1018] border border-slate-700 rounded-xl shadow-2xl text-slate-100">
+      <div className="w-full max-w-4xl max-h-[92%] overflow-y-auto bg-[#0b1018] border border-slate-700 rounded-xl shadow-2xl text-slate-100">
         {/* Top Real-Human Visual Header: Boarding + Crew Cockpit Checklist */}
         <div className="grid grid-cols-1 sm:grid-cols-2 border-b border-slate-800 rounded-t-xl overflow-hidden">
           <div className="relative h-32 sm:h-44 overflow-hidden bg-slate-900">

@@ -51,7 +51,7 @@ export const FlightLogModal: React.FC<FlightLogModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
-      <div className="w-full max-w-4xl max-h-[90vh] overflow-y-auto bg-[#0c121c] border border-slate-700 rounded-xl p-5 space-y-4 text-slate-100">
+      <div className="w-full max-w-4xl max-h-[90%] overflow-y-auto bg-[#0c121c] border border-slate-700 rounded-xl p-5 space-y-4 text-slate-100">
         <div className="flex items-center justify-between border-b border-slate-800 pb-3">
           <div>
             <h2 className="font-display text-lg font-bold tracking-wide">

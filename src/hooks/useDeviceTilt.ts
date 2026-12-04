@@ -37,7 +37,7 @@ function getScreenOrientationAngle(): number {
   return window.innerWidth > window.innerHeight ? 90 : 0;
 }
 
-export function useDeviceTilt(): DeviceTiltState {
+export function useDeviceTilt(virtualLandscape = false): DeviceTiltState {
   const [supported, setSupported] = useState(true);
   const [enabled, setEnabled] = useState(false);
   const [hasReading, setHasReading] = useState(false);
@@ -54,6 +54,8 @@ export function useDeviceTilt(): DeviceTiltState {
   const smoothedRef = useRef<{ roll: number; pitch: number }>({ roll: 0, pitch: 0 });
   const hasReadingRef = useRef(false);
   const lastAngleRef = useRef<number>(getScreenOrientationAngle());
+  const virtualLandscapeRef = useRef(virtualLandscape);
+  virtualLandscapeRef.current = virtualLandscape;
 
   useEffect(() => {
     if (typeof window === 'undefined' || !('DeviceOrientationEvent' in window)) {
@@ -158,7 +160,8 @@ export function useDeviceTilt(): DeviceTiltState {
     const onOrientation = (ev: DeviceOrientationEvent) => {
       if (ev.gamma === null || ev.beta === null) return;
 
-      const angle = getScreenOrientationAngle();
+      const rawAngle = getScreenOrientationAngle();
+      const angle = rawAngle === 0 && virtualLandscapeRef.current ? 90 : rawAngle;
       let rawRoll = ev.gamma;
       let rawPitch = ev.beta;
 

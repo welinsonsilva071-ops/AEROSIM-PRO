@@ -27,6 +27,7 @@ interface FlightSimViewportProps {
   autopilotRef: React.MutableRefObject<AutopilotState>;
   inputsRef: React.MutableRefObject<ControlInputs>;
   weatherRef: React.MutableRefObject<WeatherState>;
+  rotatedLandscape?: boolean;
   onSwitchAction: (actionId: string) => void;
   onStepSimulation: (dt: number, elapsed: number) => void;
 }
@@ -51,6 +52,7 @@ export const FlightSimViewport: React.FC<FlightSimViewportProps> = React.memo(({
   autopilotRef,
   inputsRef,
   weatherRef,
+  rotatedLandscape = false,
   onSwitchAction,
   onStepSimulation,
 }) => {
@@ -66,6 +68,8 @@ export const FlightSimViewport: React.FC<FlightSimViewportProps> = React.memo(({
   cameraModeRef.current = cameraMode;
   const screenStateRef = useRef(screenState);
   screenStateRef.current = screenState;
+  const rotatedLandscapeRef = useRef(rotatedLandscape);
+  rotatedLandscapeRef.current = rotatedLandscape;
   const onStepRef = useRef(onStepSimulation);
   onStepRef.current = onStepSimulation;
   const onSwitchRef = useRef(onSwitchAction);
@@ -222,8 +226,15 @@ export const FlightSimViewport: React.FC<FlightSimViewportProps> = React.memo(({
     let lastHoverCheck = 0;
     const updatePointerNdc = (e: PointerEvent) => {
       const rect = canvasEl.getBoundingClientRect();
-      _pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-      _pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      if (rotatedLandscapeRef.current) {
+        const normX = (e.clientY - rect.top) / Math.max(1, rect.height);
+        const normY = (rect.right - e.clientX) / Math.max(1, rect.width);
+        _pointer.x = normX * 2 - 1;
+        _pointer.y = -(normY * 2 - 1);
+      } else {
+        _pointer.x = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+        _pointer.y = -((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
+      }
     };
 
     const onPointerDown = (e: PointerEvent) => {
@@ -260,8 +271,10 @@ export const FlightSimViewport: React.FC<FlightSimViewportProps> = React.memo(({
       }
 
       if (isDraggingRef.current) {
-        const dx = e.clientX - dragStartRef.current.x;
-        const dy = e.clientY - dragStartRef.current.y;
+        const rawDx = e.clientX - dragStartRef.current.x;
+        const rawDy = e.clientY - dragStartRef.current.y;
+        const dx = rotatedLandscapeRef.current ? rawDy : rawDx;
+        const dy = rotatedLandscapeRef.current ? -rawDx : rawDy;
         if (Math.hypot(dx, dy) > 4) dragMovedRef.current = true;
         dragStartRef.current = { x: e.clientX, y: e.clientY };
 
@@ -534,7 +547,8 @@ export const FlightSimViewport: React.FC<FlightSimViewportProps> = React.memo(({
 
       if (screenStateRef.current === 'TITLE') {
         const titleAngle = elapsed * 0.1 + 0.72 + titleAngleOffsetRef.current;
-        const dist = orbitDistRef.current * 0.94;
+        const portraitAspectFactor = camera.aspect < 1 ? Math.min(1.65, 1.05 / Math.max(0.48, camera.aspect)) : 1;
+        const dist = orbitDistRef.current * 0.94 * portraitAspectFactor;
         const elev = Math.max(0.08, orbitElevRef.current * 0.86);
         _camTargetPos.set(
           _aircraftPos.x + Math.cos(elev) * Math.sin(titleAngle) * dist,

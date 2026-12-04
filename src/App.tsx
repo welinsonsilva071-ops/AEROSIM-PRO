@@ -11,7 +11,6 @@ import {
   Radio,
   RotateCcw,
   SlidersHorizontal,
-  Smartphone,
   Volume2,
   VolumeX,
   X,
@@ -166,10 +165,12 @@ function FlightSimulatorApp() {
     };
   }, []);
 
-  const compactLandscape = viewportMetrics.w > viewportMetrics.h && viewportMetrics.h <= 540;
-  const isPortraitBlocked = viewportMetrics.h > viewportMetrics.w;
+  const virtualLandscape = viewportMetrics.h > viewportMetrics.w;
+  const logicalW = virtualLandscape ? viewportMetrics.h : viewportMetrics.w;
+  const logicalH = virtualLandscape ? viewportMetrics.w : viewportMetrics.h;
+  const compactLandscape = logicalH <= 540;
 
-  const requestLandscapeLock = useCallback(async () => {
+  const trySilentNativeLandscape = useCallback(async () => {
     try {
       const docEl = document.documentElement as HTMLElement & {
         webkitRequestFullscreen?: () => Promise<void>;
@@ -188,11 +189,11 @@ function FlightSimulatorApp() {
         await orient.lock('landscape').catch(() => {});
       }
     } catch {
-      // Ignore unsupported orientation lock on iOS/Desktop browsers
+      // Virtual CSS landscape stage already handles unsupported browsers seamlessly
     }
   }, []);
 
-  const tilt = useDeviceTilt();
+  const tilt = useDeviceTilt(virtualLandscape);
   const tiltRef = useRef(tilt);
   tiltRef.current = tilt;
 
@@ -472,12 +473,14 @@ function FlightSimulatorApp() {
 
   const startFlight = useCallback(() => {
     soundEngine.init();
-    void requestLandscapeLock();
+    if (virtualLandscape) {
+      void trySilentNativeLandscape();
+    }
     setScreenState('PLAYING');
     if (scenario === 'RUNWAY_18') {
       setShowPreFlightModal(true);
     }
-  }, [scenario, requestLandscapeLock]);
+  }, [scenario, virtualLandscape, trySilentNativeLandscape]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -762,7 +765,25 @@ function FlightSimulatorApp() {
   };
 
   return (
-    <div className="relative flex flex-col w-full h-[100dvh] overflow-hidden bg-[#090d14] touch-manipulation">
+    <div className="fixed inset-0 overflow-hidden bg-[#090d14]">
+      <div
+        style={
+          virtualLandscape
+            ? {
+                position: 'fixed',
+                top: '50%',
+                left: '50%',
+                width: `${viewportMetrics.h}px`,
+                height: `${viewportMetrics.w}px`,
+                transform: 'translate(-50%, -50%) rotate(90deg)',
+                transformOrigin: 'center center',
+              }
+            : undefined
+        }
+        className={`flex flex-col overflow-hidden bg-[#090d14] touch-manipulation ${
+          virtualLandscape ? '' : 'relative w-full h-[100dvh]'
+        }`}
+      >
       {/* SLIM TOP FLIGHT BAR (PLAYING ONLY) */}
       {screenState === 'PLAYING' && (
         <header
@@ -897,6 +918,7 @@ function FlightSimulatorApp() {
           autopilotRef={autopilotRef}
           inputsRef={inputsRef}
           weatherRef={weatherRef}
+          rotatedLandscape={virtualLandscape}
           onSwitchAction={handle3DOrRemoteAction}
           onStepSimulation={handleStepSimulation}
         />
@@ -1018,6 +1040,7 @@ function FlightSimulatorApp() {
           assistedFlight={assistedFlight}
           tilt={tilt}
           compactLandscape={compactLandscape}
+          rotatedLandscape={virtualLandscape}
           onToggleAssistedFlight={() => setAssistedFlight((a) => !a)}
           onSetThrottle={(val) => {
             inputsRef.current.throttle = val;
@@ -1049,7 +1072,7 @@ function FlightSimulatorApp() {
                 referrerPolicy="no-referrer"
                 className="w-8 h-8 rounded-lg border border-amber-400/70 object-cover shrink-0 shadow"
               />
-              <div className="min-w-0 hidden sm:block">
+              <div className={`min-w-0 ${logicalW >= 640 ? 'block' : 'hidden'}`}>
                 <h1 className="font-display font-bold text-sm sm:text-base tracking-wider text-white truncate leading-tight">
                   AEROSIM PRO
                 </h1>
@@ -1088,16 +1111,16 @@ function FlightSimulatorApp() {
               <button
                 type="button"
                 onClick={startFlight}
-                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-display font-bold tracking-wide px-3.5 sm:px-5 py-1.5 text-xs sm:text-sm transition-colors cursor-pointer shadow"
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-display font-bold tracking-wide px-2.5 sm:px-5 py-1.5 text-xs sm:text-sm transition-colors cursor-pointer shadow whitespace-nowrap"
               >
-                <Play className="w-3.5 h-3.5 fill-current" />
+                <Play className="w-3.5 h-3.5 fill-current shrink-0" />
                 <span>Iniciar Voo</span>
               </button>
             </div>
           </div>
 
           {/* 2. Wide Open Center 3D Aircraft Showcase (Zero Panels Covering the Plane!) */}
-          <div className="flex-1 relative flex items-start justify-between p-2 sm:p-4 pl-[max(0.65rem,env(safe-area-inset-left))] pr-[max(0.65rem,env(safe-area-inset-right))]">
+          <div className="flex-1 relative flex items-start justify-between flex-wrap gap-2 p-2 sm:p-4 pl-[max(0.65rem,env(safe-area-inset-left))] pr-[max(0.65rem,env(safe-area-inset-right))]">
             <div className="bg-[#070b12]/78 border border-slate-700/70 rounded-lg px-2.5 py-1.5 font-mono-tech text-[10px] text-slate-200 max-w-[270px] sm:max-w-xs">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-display font-bold text-amber-400 text-xs sm:text-sm truncate">
@@ -1208,7 +1231,7 @@ function FlightSimulatorApp() {
       {/* AUXILIARY SYSTEMS MODAL (ATC, RADAR, INTERRUPTORES, CLIMA, CONTROLE REMOTO) */}
       {screenState === 'PLAYING' && auxDrawerOpen && (
         <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/75 p-2 sm:p-6">
-          <div className="w-full max-w-4xl max-h-[92dvh] flex flex-col bg-[#0b1018] border border-slate-700 rounded-xl shadow-2xl overflow-hidden text-slate-100">
+          <div className="w-full max-w-4xl max-h-[92%] flex flex-col bg-[#0b1018] border border-slate-700 rounded-xl shadow-2xl overflow-hidden text-slate-100">
             <div className="flex items-center justify-between gap-2 px-3 sm:px-4 py-2 border-b border-slate-800 bg-[#080c14]">
               <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
                 {(
@@ -1351,7 +1374,7 @@ function FlightSimulatorApp() {
       {/* PAUSE MODAL */}
       {screenState === 'PAUSED' && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-3 sm:p-4">
-          <div className="w-full max-w-md max-h-[92dvh] overflow-y-auto bg-[#0c121c] border border-slate-700 rounded-xl p-5 sm:p-6 space-y-3.5 text-slate-100">
+          <div className="w-full max-w-md max-h-[92%] overflow-y-auto bg-[#0c121c] border border-slate-700 rounded-xl p-5 sm:p-6 space-y-3.5 text-slate-100">
             <div className="flex items-center gap-2.5">
               <Plane className="w-5 h-5 text-amber-400" />
               <h2 className="font-display text-xl font-bold tracking-wide">Simulação Pausada</h2>
@@ -1411,37 +1434,8 @@ function FlightSimulatorApp() {
         />
       )}
 
-      {/* ALWAYS-LANDSCAPE ENFORCEMENT OVERLAY (BLOCKS PORTRAIT USE) */}
-      {isPortraitBlocked && (
-        <div className="fixed inset-0 z-50 bg-[#070b12] flex flex-col items-center justify-center p-6 text-center text-slate-100 gap-5">
-          <img
-            src={GAME_ICON_IMG}
-            alt="AeroSim Pro"
-            referrerPolicy="no-referrer"
-            className="w-16 h-16 rounded-2xl border-2 border-amber-400/80 object-cover shadow-xl"
-          />
-          <div className="w-16 h-10 rounded-xl border-2 border-sky-400 flex items-center justify-center bg-slate-900">
-            <Smartphone className="w-6 h-6 text-amber-400 rotate-90" />
-          </div>
-          <div className="max-w-xs space-y-2">
-            <h2 className="font-display text-xl font-bold tracking-wide text-white">
-              MODO PAISAGEM OBRIGATÓRIO
-            </h2>
-            <p className="text-xs text-slate-300 leading-relaxed">
-              Deite o aparelho na horizontal (tela inclinada) para visualizar o hangar 3D e pilotar o AeroSim Pro.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => void requestLandscapeLock()}
-            className="px-5 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-display font-bold text-sm shadow-lg"
-          >
-            Ativar Tela Cheia Horizontal
-          </button>
-        </div>
-      )}
-
       <OfflineIndicator />
+      </div>
     </div>
   );
 }
