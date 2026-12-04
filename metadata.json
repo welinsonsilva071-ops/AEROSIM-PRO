@@ -1,0 +1,6 @@
+{
+  "name": "AeroSim Pro",
+  "description": "Simulador de voo 3D realista com pista de pouso, aeronaves de todos os portes, cabine interativa funcional, navegação ILS/VOR, meteorologia dinâmica, torre de controle por voz, controle remoto e exportação de logs de voo.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

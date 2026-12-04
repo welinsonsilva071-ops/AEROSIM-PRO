@@ -1,0 +1,1416 @@
+import * as THREE from 'three';
+import { AIRPORT_INFO, REGIONAL_AIRPORTS, terrainHeightAt } from '../data/airport';
+import type { WeatherState } from '../types/sim';
+import type { BrazilStateAirport } from '../data/brazilStates';
+import { getActiveBrazilianState } from '../data/airport';
+import {
+  createCityEmissiveTexture,
+  createCityFacadeTexture,
+  createCloudAlphaTexture,
+  createGrassTerrainTexture,
+  createRunwayTexture,
+} from './proceduralTextures';
+
+const SKY_PANORAMA_URL = '/src/assets/images/sky_clouds_panorama_1796312252369.jpg';
+const AERIAL_TERRAIN_URL = '/src/assets/images/aerial_valley_terrain_1796312252578.jpg';
+const CUMULUS_CLOUD_URL = '/src/assets/images/cumulus_cloud_sprite_1796312253153.jpg';
+
+export interface BoardingPersonRig {
+  group: THREE.Group;
+  leftLeg: THREE.Object3D;
+  rightLeg: THREE.Object3D;
+  leftArm: THREE.Object3D;
+  rightArm: THREE.Object3D;
+  phase: number;
+  speed: number;
+}
+
+export interface WorldRig {
+  group: THREE.Group;
+  skyDome: THREE.Mesh;
+  skyShaderMat: THREE.ShaderMaterial;
+  sunLight: THREE.DirectionalLight;
+  hemiLight: THREE.HemisphereLight;
+  sunDisc: THREE.Mesh;
+  runwayMat: THREE.MeshLambertMaterial;
+  cityBuildingMat: THREE.MeshLambertMaterial;
+  streetLampMat: THREE.MeshBasicMaterial;
+  rooftopBeaconMat: THREE.MeshBasicMaterial;
+  towerRadar: THREE.Object3D;
+  windsockPivot: THREE.Object3D;
+  windsockCone: THREE.Mesh;
+  papi18Mats: THREE.MeshBasicMaterial[];
+  papi36Mats: THREE.MeshBasicMaterial[];
+  alsfStrobes: THREE.Mesh[];
+  cloudSprites: THREE.InstancedMesh;
+  cloudMat: THREE.MeshBasicMaterial;
+  cloudOffsets: { x: number; y: number; z: number; sx: number; sy: number }[];
+  lastCloudCamQuat: THREE.Quaternion;
+  lastCloudBaseOffset: number;
+  lastSunUpdatePos: THREE.Vector3;
+  precipPoints: THREE.Points;
+  precipMat: THREE.PointsMaterial;
+  precipGeo: THREE.BufferGeometry;
+  lightningLight: THREE.PointLight;
+  boardingGroup: THREE.Group;
+  boardingPeople: BoardingPersonRig[];
+  isSoftwareGl: boolean;
+  isMobileViewport: boolean;
+  dispose: () => void;
+}
+
+const PRECIP_COUNT = 550;
+const CLOUD_COUNT = 38;
+const _tmpColor = new THREE.Color();
+const _skyDayTop = new THREE.Color(0x0b4da2);
+const _skyDayHorizon = new THREE.Color(0xc2e2fe);
+const _skyDuskTop = new THREE.Color(0x1e254d);
+const _skyDuskHorizon = new THREE.Color(0xf97316);
+const _skyNightTop = new THREE.Color(0x030712);
+const _skyNightHorizon = new THREE.Color(0x131d36);
+const _skyStormTint = new THREE.Color(0x3f4c5e);
+
+const _fogDay = new THREE.Color(0xb2d6f5);
+const _fogDusk = new THREE.Color(0xd98a63);
+const _fogNight = new THREE.Color(0x0b1220);
+const _fogStorm = new THREE.Color(0x3b4758);
+const _sunDir = new THREE.Vector3();
+const _dummy = new THREE.Object3D();
+
+export function buildAirportWorld(
+  scene: THREE.Scene,
+  maxAnisotropy: number,
+  isSoftwareGl: boolean,
+  isMobileViewport = false,
+  stateConfig: BrazilStateAirport = getActiveBrazilianState()
+): WorldRig {
+  const group = new THREE.Group();
+  scene.add(group);
+
+  const disposables: { dispose: () => void }[] = [];
+  const track = <T extends { dispose: () => void }>(item: T): T => {
+    disposables.push(item);
+    return item;
+  };
+
+  const texLoader = new THREE.TextureLoader();
+
+  // 1. Atmospheric Shader Sky Dome + High-Altitude Cloud Panorama
+  const skyTex = track(
+    texLoader.load(SKY_PANORAMA_URL, (t) => {
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.wrapS = THREE.RepeatWrapping;
+      t.wrapT = THREE.ClampToEdgeWrapping;
+    })
+  );
+  skyTex.colorSpace = THREE.SRGBColorSpace;
+  skyTex.wrapS = THREE.RepeatWrapping;
+
+  const skyShaderMat = track(
+    new THREE.ShaderMaterial({
+      uniforms: {
+        uTopColor: { value: _skyDayTop.clone() },
+        uHorizonColor: { value: _skyDayHorizon.clone() },
+        uSunDir: { value: new THREE.Vector3(0.4, 0.5, -0.3).normalize() },
+        uCloudTex: { value: skyTex },
+        uCloudMix: { value: 0.58 },
+        uNightFactor: { value: 0.0 },
+      },
+      vertexShader: `
+        varying vec3 vLocalPos;
+        varying vec2 vUv;
+        void main() {
+          vLocalPos = normalize(position);
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uTopColor;
+        uniform vec3 uHorizonColor;
+        uniform vec3 uSunDir;
+        uniform sampler2D uCloudTex;
+        uniform float uCloudMix;
+        uniform float uNightFactor;
+        varying vec3 vLocalPos;
+        varying vec2 vUv;
+        void main() {
+          float h = clamp(vLocalPos.y, 0.0, 1.0);
+          vec3 skyGrad = mix(uHorizonColor, uTopColor, pow(h, 0.55));
+
+          vec2 cloudUv = vec2(vUv.x, 0.48 + h * 0.50);
+          vec3 panoCol = texture2D(uCloudTex, cloudUv).rgb;
+          float cloudVis = smoothstep(0.03, 0.25, h) * uCloudMix * (1.0 - uNightFactor * 0.84);
+          vec3 finalSky = mix(skyGrad, max(skyGrad, panoCol * mix(vec3(1.0), uHorizonColor * 1.12, 0.18)), cloudVis);
+
+          float sunDot = max(0.0, dot(normalize(vLocalPos), normalize(uSunDir)));
+          float halo = pow(sunDot, 24.0) * 0.42 + pow(sunDot, 220.0) * 0.85;
+          vec3 sunTint = mix(vec3(1.0, 0.94, 0.8), vec3(1.0, 0.55, 0.25), clamp(1.0 - uSunDir.y * 2.5, 0.0, 1.0));
+          finalSky += sunTint * halo * (1.0 - uNightFactor);
+
+          gl_FragColor = vec4(finalSky, 1.0);
+        }
+      `,
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+    })
+  );
+
+  const skyDome = new THREE.Mesh(track(new THREE.SphereGeometry(48000, 24, 16)), skyShaderMat);
+  skyDome.renderOrder = -10;
+  scene.add(skyDome);
+
+  // 2. Lighting Rig
+  const hemiLight = new THREE.HemisphereLight(0xc2e2fe, 0x3b5832, 0.95);
+  scene.add(hemiLight);
+
+  const sunLight = new THREE.DirectionalLight(0xfff6e5, 1.95);
+  sunLight.position.set(160, 210, 110);
+  sunLight.castShadow = !isSoftwareGl;
+  const shadowRes = isMobileViewport ? 512 : 1024;
+  sunLight.shadow.mapSize.width = shadowRes;
+  sunLight.shadow.mapSize.height = shadowRes;
+  sunLight.shadow.camera.near = 10;
+  sunLight.shadow.camera.far = 520;
+  const d = isMobileViewport ? 75 : 105;
+  sunLight.shadow.camera.left = -d;
+  sunLight.shadow.camera.right = d;
+  sunLight.shadow.camera.top = d;
+  sunLight.shadow.camera.bottom = -d;
+  sunLight.shadow.bias = -0.0006;
+  sunLight.shadow.normalBias = 0.04;
+  scene.add(sunLight);
+  scene.add(sunLight.target);
+
+  const sunDisc = new THREE.Mesh(
+    track(new THREE.SphereGeometry(220, 10, 10)),
+    track(new THREE.MeshBasicMaterial({ color: 0xfffbeb, fog: false }))
+  );
+  scene.add(sunDisc);
+
+  const lightningLight = new THREE.PointLight(0xdbeafe, 0, 14000);
+  lightningLight.position.set(0, 1800, -1000);
+  scene.add(lightningLight);
+
+  // 3. Single Unified Non-Overlapping Terrain Mesh (Zero Z-Fighting + 60 FPS MeshLambertMaterial)
+  const grassTex = track(createGrassTerrainTexture(maxAnisotropy));
+  grassTex.repeat.set(1, 1);
+
+  const satTerrainTex = track(
+    texLoader.load(AERIAL_TERRAIN_URL, (t) => {
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.wrapS = THREE.RepeatWrapping;
+      t.wrapT = THREE.RepeatWrapping;
+      t.anisotropy = Math.min(4, maxAnisotropy);
+      groundMat.map = t;
+      groundMat.needsUpdate = true;
+    })
+  );
+  satTerrainTex.colorSpace = THREE.SRGBColorSpace;
+
+  const groundMat = track(
+    new THREE.MeshLambertMaterial({
+      map: grassTex,
+      vertexColors: true,
+    })
+  );
+
+  // Adaptive non-linear grid: dense around airport/foothills, wider toward 55km horizon
+  const segs = isMobileViewport ? 82 : 104;
+  const terrainGeo = track(new THREE.PlaneGeometry(2, 2, segs, segs));
+  terrainGeo.rotateX(-Math.PI / 2);
+  const posAttr = terrainGeo.attributes.position as THREE.BufferAttribute;
+  const uvAttr = terrainGeo.attributes.uv as THREE.BufferAttribute;
+  const colors = new Float32Array(posAttr.count * 3);
+
+  const colValley = new THREE.Color(stateConfig.valleyColorHex);
+  const colFoothill = new THREE.Color(stateConfig.foothillColorHex);
+  const colRock = new THREE.Color(stateConfig.peakColorHex);
+  const colSand = new THREE.Color(0xd6c79c);
+  const colSnow = new THREE.Color(0xf8fafc);
+  const tmpV = new THREE.Color();
+
+  for (let i = 0; i < posAttr.count; i++) {
+    const ux = posAttr.getX(i); // -1..1
+    const uz = posAttr.getZ(i); // -1..1
+    const vx = Math.sign(ux) * Math.pow(Math.abs(ux), 1.65) * 58000;
+    const vz = Math.sign(uz) * Math.pow(Math.abs(uz), 1.65) * 58000;
+    const h = terrainHeightAt(vx, vz);
+
+    posAttr.setXYZ(i, vx, h, vz);
+    uvAttr.setXY(i, vx / 520, vz / 520);
+
+    if (stateConfig.hasCoast && h < -0.5) {
+      tmpV.copy(colSand);
+    } else if (h > 760) {
+      tmpV.copy(colRock).lerp(colSnow, THREE.MathUtils.smoothstep(h, 760, 1180));
+    } else if (h > 220) {
+      tmpV.copy(colFoothill).lerp(colRock, THREE.MathUtils.smoothstep(h, 220, 760));
+    } else if (h > 8) {
+      tmpV.copy(colValley).lerp(colFoothill, THREE.MathUtils.smoothstep(h, 8, 220));
+    } else {
+      tmpV.copy(colValley);
+    }
+    // Natural organic patchiness (forest groves / sunlit meadows) without extra draw calls
+    const patch = (Math.sin(vx * 0.0011 + vz * 0.0007) * Math.cos(vz * 0.0013 - vx * 0.0005)) * 0.085;
+    tmpV.offsetHSL(patch * 0.08, patch * 0.15, patch);
+    colors[i * 3] = tmpV.r;
+    colors[i * 3 + 1] = tmpV.g;
+    colors[i * 3 + 2] = tmpV.b;
+  }
+  terrainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  terrainGeo.computeVertexNormals();
+
+  const groundMesh = new THREE.Mesh(terrainGeo, groundMat);
+  groundMesh.receiveShadow = true;
+  groundMesh.matrixAutoUpdate = false;
+  groundMesh.updateMatrix();
+  group.add(groundMesh);
+
+  // Coastal Ocean (Atlantic / Amazon Bay) or Scenic Inland Brazilian River
+  const waterMat = track(
+    new THREE.MeshStandardMaterial({
+      color: stateConfig.biome === 'AMAZON' ? 0x1e4d4f : 0x0b4c78,
+      roughness: 0.16,
+      metalness: 0.72,
+    })
+  );
+  if (stateConfig.hasCoast) {
+    const oceanMesh = new THREE.Mesh(track(new THREE.PlaneGeometry(50000, 116000)), waterMat);
+    oceanMesh.rotation.x = -Math.PI / 2;
+    oceanMesh.position.set(34600, -0.5, 0);
+    oceanMesh.matrixAutoUpdate = false;
+    oceanMesh.updateMatrix();
+    group.add(oceanMesh);
+
+    // Coastal beachfront boardwalk & scenic harbor pier
+    const pierDeck = new THREE.Mesh(track(new THREE.BoxGeometry(520, 2.2, 34)), track(new THREE.MeshLambertMaterial({ color: 0x94a3b8 })));
+    pierDeck.position.set(9650, 1.1, -400);
+    group.add(pierDeck);
+  } else {
+    // Organic winding inland river east of downtown + twin highway suspension bridges
+    const riverMesh = new THREE.Mesh(track(new THREE.PlaneGeometry(340, 48000)), waterMat);
+    riverMesh.rotation.x = -Math.PI / 2;
+    riverMesh.position.set(3450, -0.38, 0);
+    riverMesh.matrixAutoUpdate = false;
+    riverMesh.updateMatrix();
+    group.add(riverMesh);
+
+    const bridgeMat = track(new THREE.MeshLambertMaterial({ color: 0xe2e8f0 }));
+    for (const bz of [-1400, 800]) {
+      const deck = new THREE.Mesh(track(new THREE.BoxGeometry(390, 2.6, 22)), bridgeMat);
+      deck.position.set(3450, 7.5, bz);
+      group.add(deck);
+      for (const px of [3340, 3560]) {
+        const pylon = new THREE.Mesh(track(new THREE.BoxGeometry(4, 34, 4)), bridgeMat);
+        pylon.position.set(px, 17, bz);
+        group.add(pylon);
+      }
+    }
+  }
+
+  // 4. Runway 18/36, Taxiways, Yellow Centerlines & Apron (Crisp Vertical Separation)
+  const runwayTex = track(createRunwayTexture(maxAnisotropy));
+  const runwayMat = track(
+    new THREE.MeshLambertMaterial({
+      map: runwayTex,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    })
+  );
+  // Top surface at y = 0.0 (45 cm clear above groundMesh at y = -0.45!)
+  // Robust concrete blast-pad shoulders beneath runway (y = -0.10)
+  const shoulderMat = track(new THREE.MeshLambertMaterial({ color: 0x3b424c }));
+  const runwayShoulder = new THREE.Mesh(
+    track(new THREE.PlaneGeometry(AIRPORT_INFO.runwayWidthM + 18, AIRPORT_INFO.runwayLengthM + 260)),
+    shoulderMat
+  );
+  runwayShoulder.rotation.x = -Math.PI / 2;
+  runwayShoulder.position.y = -0.10;
+  runwayShoulder.receiveShadow = true;
+  group.add(runwayShoulder);
+
+  const runwayMesh = new THREE.Mesh(
+    track(new THREE.PlaneGeometry(AIRPORT_INFO.runwayWidthM, AIRPORT_INFO.runwayLengthM)),
+    runwayMat
+  );
+  runwayMesh.rotation.x = -Math.PI / 2;
+  runwayMesh.position.y = 0.0;
+  runwayMesh.receiveShadow = true;
+  group.add(runwayMesh);
+
+  const tarmacMat = track(new THREE.MeshLambertMaterial({ color: 0x333a44 }));
+  const yellowLineMat = track(
+    new THREE.MeshBasicMaterial({
+      color: 0xfacc15,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
+    })
+  );
+
+  // Taxiway & Apron sit cleanly at y = -0.14 (31 cm above grass, 14 cm below runway)
+  const taxiwayMain = new THREE.Mesh(track(new THREE.PlaneGeometry(24, 3180)), tarmacMat);
+  taxiwayMain.rotation.x = -Math.PI / 2;
+  taxiwayMain.position.set(120, -0.14, 0);
+  taxiwayMain.receiveShadow = true;
+  group.add(taxiwayMain);
+
+  const taxiYellow = new THREE.Mesh(track(new THREE.PlaneGeometry(0.7, 3120)), yellowLineMat);
+  taxiYellow.rotation.x = -Math.PI / 2;
+  taxiYellow.position.set(120, -0.10, 0);
+  group.add(taxiYellow);
+
+  const signMat = track(new THREE.MeshBasicMaterial({ color: 0xdc2626 }));
+  const signGeo = track(new THREE.BoxGeometry(0.6, 1.3, 4.2));
+  for (const cz of [-1480, -600, 400, 1480]) {
+    // Connector ends cleanly at runway edge (+24m) -> no overlap with runway!
+    const conn = new THREE.Mesh(track(new THREE.PlaneGeometry(86, 24)), tarmacMat);
+    conn.rotation.x = -Math.PI / 2;
+    conn.position.set(67, -0.14, cz);
+    conn.receiveShadow = true;
+    group.add(conn);
+
+    const connYellow = new THREE.Mesh(track(new THREE.PlaneGeometry(82, 0.65)), yellowLineMat);
+    connYellow.rotation.x = -Math.PI / 2;
+    connYellow.position.set(72, -0.10, cz);
+    group.add(connYellow);
+
+    // Runway hold-short sign beside connector
+    const holdSign = new THREE.Mesh(signGeo, signMat);
+    holdSign.position.set(42, 0.55, cz + 14);
+    group.add(holdSign);
+  }
+
+  const apron = new THREE.Mesh(track(new THREE.PlaneGeometry(245, 580)), tarmacMat);
+  apron.rotation.x = -Math.PI / 2;
+  apron.position.set(251, -0.14, -100);
+  apron.receiveShadow = true;
+  group.add(apron);
+
+  // Apron Gate Yellow Parking Lead-In Lines & Stop Bars
+  for (const gz of [-190, -130, -70, -10]) {
+    const gateLine = new THREE.Mesh(track(new THREE.PlaneGeometry(54, 0.6)), yellowLineMat);
+    gateLine.rotation.x = -Math.PI / 2;
+    gateLine.position.set(308, -0.10, gz);
+    group.add(gateLine);
+  }
+
+  // Biome-Aware Multi-Tier 3D Forests & Urban Park Trees (2 InstancedMesh draw calls = 60 FPS!)
+  const forestScale = stateConfig.forestDensity;
+  const pineCount = Math.round((isMobileViewport ? 480 : 820) * Math.min(1.3, forestScale));
+  const pineGeo = track(new THREE.ConeGeometry(8.5, 25, 6));
+  pineGeo.translate(0, 12.5, 0);
+  const pineMat = track(new THREE.MeshLambertMaterial({ color: 0xffffff }));
+  const pineInst = new THREE.InstancedMesh(pineGeo, pineMat, pineCount);
+  const pinePalette =
+    stateConfig.biome === 'AMAZON'
+      ? [0x14532d, 0x166534, 0x15803d, 0x1b4332, 0x22543d]
+      : stateConfig.biome === 'CERRADO' || stateConfig.biome === 'CAATINGA'
+      ? [0x3f6212, 0x4d7c0f, 0x365314, 0x65a30d, 0x57534e]
+      : [0x1e4620, 0x245526, 0x2a612d, 0x193b1c, 0x2f6b32];
+
+  let pi = 0;
+  for (let i = 0; i < pineCount * 2 && pi < pineCount; i++) {
+    const side = i % 2 === 0 ? -1 : 1;
+    const tx =
+      i % 5 === 0
+        ? side * (3100 + ((i * 257) % 3400))
+        : side * (420 + ((i * 173) % 2450)) + (side > 0 ? 340 : -200);
+    const tz = ((i * 547) % 14000) - 7000;
+    if (Math.abs(tx) < 380 && Math.abs(tz) < 2200) continue;
+    if (!stateConfig.hasCoast && Math.abs(tx - 3450) < 210) continue;
+
+    const ty = terrainHeightAt(tx, tz);
+    if (ty > 420 || ty < -1.0) continue;
+    const scale = 0.72 + ((i * 19) % 12) * 0.08;
+    _dummy.position.set(tx, ty, tz);
+    _dummy.rotation.set(0, (i * 1.1) % (Math.PI * 2), 0);
+    _dummy.scale.set(scale, scale * (1.05 + (i % 3) * 0.14), scale);
+    _dummy.updateMatrix();
+    pineInst.setMatrixAt(pi, _dummy.matrix);
+    _tmpColor.setHex(pinePalette[i % pinePalette.length]);
+    pineInst.setColorAt(pi, _tmpColor);
+    pi++;
+  }
+  pineInst.count = pi;
+  pineInst.instanceMatrix.needsUpdate = true;
+  if (pineInst.instanceColor) pineInst.instanceColor.needsUpdate = true;
+  pineInst.computeBoundingSphere();
+  pineInst.matrixAutoUpdate = false;
+  pineInst.updateMatrix();
+  group.add(pineInst);
+
+  const broadCount = Math.round((isMobileViewport ? 360 : 620) * Math.min(1.25, forestScale));
+  const broadGeo = track(new THREE.DodecahedronGeometry(7.2, 0));
+  broadGeo.translate(0, 9.5, 0);
+  const broadMat = track(new THREE.MeshLambertMaterial({ color: 0xffffff }));
+  const broadInst = new THREE.InstancedMesh(broadGeo, broadMat, broadCount);
+  const broadPalette =
+    stateConfig.biome === 'AMAZON'
+      ? [0x15803d, 0x16a34a, 0x166534, 0x22c55e, 0x14532d]
+      : stateConfig.biome === 'CERRADO' || stateConfig.biome === 'CAATINGA'
+      ? [0x65a30d, 0x84cc16, 0x4d7c0f, 0xa16207, 0x3f6212]
+      : [0x3b7a38, 0x4b8f42, 0x2f6b2f, 0x5d9947, 0x3f7d3a];
+
+  let bi = 0;
+  for (let i = 0; i < broadCount * 2 && bi < broadCount; i++) {
+    const side = i % 2 === 0 ? -1 : 1;
+    // Include lush neighborhood park trees inside city corridors
+    const inParkBelt = i % 4 === 0;
+    const tx = inParkBelt
+      ? 850 + ((i * 197) % 1950)
+      : side * (360 + ((i * 311) % 3400));
+    const tz = inParkBelt ? -3200 + ((i * 443) % 6400) : ((i * 683) % 13000) - 6500;
+    if (Math.abs(tx) < 380 && Math.abs(tz) < 2200) continue;
+    if (!stateConfig.hasCoast && Math.abs(tx - 3450) < 210) continue;
+    const ty = terrainHeightAt(tx, tz);
+    if (ty > 320 || ty < -1.0) continue;
+    const scale = 0.65 + ((i * 23) % 10) * 0.08;
+    _dummy.position.set(tx, ty, tz);
+    _dummy.rotation.set(0, (i * 0.9) % (Math.PI * 2), 0);
+    _dummy.scale.set(scale * 1.1, scale, scale * 1.1);
+    _dummy.updateMatrix();
+    broadInst.setMatrixAt(bi, _dummy.matrix);
+    _tmpColor.setHex(broadPalette[i % broadPalette.length]);
+    broadInst.setColorAt(bi, _tmpColor);
+    bi++;
+  }
+  broadInst.count = bi;
+  broadInst.instanceMatrix.needsUpdate = true;
+  if (broadInst.instanceColor) broadInst.instanceColor.needsUpdate = true;
+  broadInst.computeBoundingSphere();
+  broadInst.matrixAutoUpdate = false;
+  broadInst.updateMatrix();
+  group.add(broadInst);
+
+  // 5. Runway, Threshold & Approach Lights (All Instanced for 60 FPS!)
+  const edgeLightGeo = track(new THREE.SphereGeometry(0.45, 5, 5));
+  const whiteEdgeMat = track(new THREE.MeshBasicMaterial({ color: 0xfef9c3 }));
+  const amberEdgeMat = track(new THREE.MeshBasicMaterial({ color: 0xf59e0b }));
+  const greenThreshMat = track(new THREE.MeshBasicMaterial({ color: 0x22c55e }));
+  const blueTaxiMat = track(new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+
+  const edgePositions: { x: number; z: number; amber: boolean }[] = [];
+  for (let z = -1580; z <= 1580; z += 60) {
+    const isAmber = Math.abs(z) > 1000;
+    edgePositions.push({ x: -26, z, amber: isAmber });
+    edgePositions.push({ x: 26, z, amber: isAmber });
+  }
+  const whiteEdgeInst = new THREE.InstancedMesh(edgeLightGeo, whiteEdgeMat, edgePositions.filter((e) => !e.amber).length);
+  const amberEdgeInst = new THREE.InstancedMesh(edgeLightGeo, amberEdgeMat, edgePositions.filter((e) => e.amber).length);
+  let wi = 0;
+  let ai = 0;
+  for (const ep of edgePositions) {
+    _dummy.position.set(ep.x, 0.35, ep.z);
+    _dummy.rotation.set(0, 0, 0);
+    _dummy.scale.set(1, 1, 1);
+    _dummy.updateMatrix();
+    if (ep.amber) amberEdgeInst.setMatrixAt(ai++, _dummy.matrix);
+    else whiteEdgeInst.setMatrixAt(wi++, _dummy.matrix);
+  }
+  whiteEdgeInst.instanceMatrix.needsUpdate = true;
+  amberEdgeInst.instanceMatrix.needsUpdate = true;
+  whiteEdgeInst.computeBoundingSphere();
+  amberEdgeInst.computeBoundingSphere();
+  group.add(whiteEdgeInst, amberEdgeInst);
+
+  // Batched Green Threshold Lights (1 InstancedMesh instead of 18 separate meshes)
+  const threshInst = new THREE.InstancedMesh(edgeLightGeo, greenThreshMat, 18);
+  let thi = 0;
+  for (let lx = -22; lx <= 22; lx += 5.5) {
+    _dummy.position.set(lx, 0.35, -1600);
+    _dummy.updateMatrix();
+    threshInst.setMatrixAt(thi++, _dummy.matrix);
+    _dummy.position.set(lx, 0.35, 1600);
+    _dummy.updateMatrix();
+    threshInst.setMatrixAt(thi++, _dummy.matrix);
+  }
+  threshInst.count = thi;
+  threshInst.instanceMatrix.needsUpdate = true;
+  threshInst.computeBoundingSphere();
+  group.add(threshInst);
+
+  // Recessed Runway Centerline Lights (High-Contrast Depth & Speed Cue)
+  const centerLineCount = 52;
+  const centerLineInst = new THREE.InstancedMesh(edgeLightGeo, whiteEdgeMat, centerLineCount);
+  let cli = 0;
+  for (let z = -1530; z <= 1530 && cli < centerLineCount; z += 60) {
+    _dummy.position.set(0, 0.12, z);
+    _dummy.rotation.set(0, 0, 0);
+    _dummy.scale.set(0.75, 0.45, 0.75);
+    _dummy.updateMatrix();
+    centerLineInst.setMatrixAt(cli++, _dummy.matrix);
+  }
+  centerLineInst.count = cli;
+  centerLineInst.instanceMatrix.needsUpdate = true;
+  centerLineInst.computeBoundingSphere();
+  group.add(centerLineInst);
+
+  const taxiLightsCount = 104;
+  const taxiLightInst = new THREE.InstancedMesh(edgeLightGeo, blueTaxiMat, taxiLightsCount);
+  let ti = 0;
+  for (let z = -1500; z <= 1500; z += 60) {
+    if (ti + 1 >= taxiLightsCount) break;
+    _dummy.position.set(107, 0.25, z);
+    _dummy.updateMatrix();
+    taxiLightInst.setMatrixAt(ti++, _dummy.matrix);
+    _dummy.position.set(133, 0.25, z);
+    _dummy.updateMatrix();
+    taxiLightInst.setMatrixAt(ti++, _dummy.matrix);
+  }
+  taxiLightInst.count = ti;
+  taxiLightInst.instanceMatrix.needsUpdate = true;
+  taxiLightInst.computeBoundingSphere();
+  group.add(taxiLightInst);
+
+  const alsfStrobes: THREE.Mesh[] = [];
+  const alsfGeo = track(new THREE.SphereGeometry(0.95, 5, 5));
+  const gantryGeo = track(new THREE.BoxGeometry(14, 0.45, 0.45));
+  const gantryMat = track(new THREE.MeshLambertMaterial({ color: 0x475569 }));
+  for (let i = 1; i <= 10; i++) {
+    const z18 = -1600 - i * 85;
+    const gantry = new THREE.Mesh(gantryGeo, gantryMat);
+    gantry.position.set(0, 0.5, z18);
+    group.add(gantry);
+
+    const s18 = new THREE.Mesh(alsfGeo, track(new THREE.MeshBasicMaterial({ color: 0xffffff })));
+    s18.position.set(0, 1.0, z18);
+    group.add(s18);
+    alsfStrobes.push(s18);
+  }
+
+  const papi18Mats: THREE.MeshBasicMaterial[] = [];
+  const papi36Mats: THREE.MeshBasicMaterial[] = [];
+  const papiGeo = track(new THREE.BoxGeometry(1.8, 1.0, 1.4));
+  const papiStandGeo = track(new THREE.BoxGeometry(2.2, 0.4, 1.8));
+  for (let i = 0; i < 4; i++) {
+    const m18 = track(new THREE.MeshBasicMaterial({ color: 0xffffff }));
+    const box18 = new THREE.Mesh(papiGeo, m18);
+    box18.position.set(-34 - i * 3.5, 0.72, AIRPORT_INFO.rwy18AimPointZ);
+    const stand18 = new THREE.Mesh(papiStandGeo, gantryMat);
+    stand18.position.set(-34 - i * 3.5, 0.15, AIRPORT_INFO.rwy18AimPointZ);
+    group.add(box18, stand18);
+    papi18Mats.push(m18);
+
+    const m36 = track(new THREE.MeshBasicMaterial({ color: 0xffffff }));
+    const box36 = new THREE.Mesh(papiGeo, m36);
+    box36.position.set(34 + i * 3.5, 0.72, AIRPORT_INFO.rwy36AimPointZ);
+    const stand36 = new THREE.Mesh(papiStandGeo, gantryMat);
+    stand36.position.set(34 + i * 3.5, 0.15, AIRPORT_INFO.rwy36AimPointZ);
+    group.add(box36, stand36);
+    papi36Mats.push(m36);
+  }
+
+  // 6. Control Tower, Terminal with Jetbridges, Hangars & Windsock
+  const concreteMat = track(new THREE.MeshLambertMaterial({ color: 0xe2e8f0 }));
+  const darkMetalMat = track(new THREE.MeshLambertMaterial({ color: 0x334155 }));
+  const cabGlassMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0x0ea5e9,
+      roughness: 0.14,
+      metalness: 0.85,
+      emissive: 0x0369a1,
+      emissiveIntensity: 0.35,
+    })
+  );
+
+  const towerGroup = new THREE.Group();
+  towerGroup.position.set(275, -0.14, -45);
+  const towerBase = new THREE.Mesh(track(new THREE.CylinderGeometry(7, 9.5, 42, 12)), concreteMat);
+  towerBase.position.y = 21;
+  towerBase.castShadow = !isMobileViewport;
+  towerGroup.add(towerBase);
+
+  const towerCab = new THREE.Mesh(track(new THREE.CylinderGeometry(11.5, 8.5, 7, 12)), cabGlassMat);
+  towerCab.position.y = 45;
+  towerGroup.add(towerCab);
+
+  const towerRoof = new THREE.Mesh(track(new THREE.CylinderGeometry(12.2, 12.2, 1.8, 12)), darkMetalMat);
+  towerRoof.position.y = 49.4;
+  towerGroup.add(towerRoof);
+
+  const towerRadar = new THREE.Group();
+  towerRadar.position.y = 52.5;
+  towerRadar.add(new THREE.Mesh(track(new THREE.CylinderGeometry(0.4, 0.5, 4, 6)), darkMetalMat));
+  const radarDish = new THREE.Mesh(track(new THREE.BoxGeometry(6.5, 1.4, 0.6)), concreteMat);
+  radarDish.position.y = 2.0;
+  towerRadar.add(radarDish);
+  towerGroup.add(towerRadar);
+  group.add(towerGroup);
+
+  const terminal = new THREE.Mesh(track(new THREE.BoxGeometry(55, 16, 260)), concreteMat);
+  terminal.position.set(390, 7.86, -100);
+  terminal.receiveShadow = true;
+  group.add(terminal);
+
+  const terminalGlass = new THREE.Mesh(track(new THREE.BoxGeometry(2, 10, 240)), cabGlassMat);
+  terminalGlass.position.set(362, 7.86, -100);
+  group.add(terminalGlass);
+
+  const jbGeo = track(new THREE.BoxGeometry(24, 3.5, 3.2));
+  for (const jz of [-190, -130, -70, -10]) {
+    const jb = new THREE.Mesh(jbGeo, concreteMat);
+    jb.position.set(348, 6.06, jz);
+    group.add(jb);
+  }
+
+  const hangarGeo = track(new THREE.BoxGeometry(72, 22, 85));
+  for (const hz of [280, 420, -420]) {
+    const hangar = new THREE.Mesh(hangarGeo, darkMetalMat);
+    hangar.position.set(360, 10.86, hz);
+    hangar.receiveShadow = true;
+    group.add(hangar);
+  }
+
+  // 6B. Regional Airports (SBOW Oeste, SBCS Litoral Sul, SBNT Norte)
+  const regEdgePositions: { x: number; z: number }[] = [];
+  for (const rap of REGIONAL_AIRPORTS) {
+    const rShoulder = new THREE.Mesh(
+      track(new THREE.PlaneGeometry(rap.runwayWidthM + 14, rap.runwayLengthM + 180)),
+      shoulderMat
+    );
+    rShoulder.rotation.x = -Math.PI / 2;
+    rShoulder.position.set(rap.x, -0.10, rap.z);
+    group.add(rShoulder);
+
+    const rMesh = new THREE.Mesh(
+      track(new THREE.PlaneGeometry(rap.runwayWidthM, rap.runwayLengthM)),
+      runwayMat
+    );
+    rMesh.rotation.x = -Math.PI / 2;
+    rMesh.position.set(rap.x, 0.0, rap.z);
+    rMesh.receiveShadow = true;
+    group.add(rMesh);
+
+    const rApron = new THREE.Mesh(track(new THREE.PlaneGeometry(110, 220)), tarmacMat);
+    rApron.rotation.x = -Math.PI / 2;
+    rApron.position.set(rap.x + 115, -0.14, rap.z);
+    group.add(rApron);
+
+    const rTower = new THREE.Mesh(track(new THREE.CylinderGeometry(4.5, 6, 26, 10)), concreteMat);
+    rTower.position.set(rap.x + 150, 12.86, rap.z - 60);
+    group.add(rTower);
+
+    const rCab = new THREE.Mesh(track(new THREE.CylinderGeometry(7.2, 5.2, 4.5, 10)), cabGlassMat);
+    rCab.position.set(rap.x + 150, 27.6, rap.z - 60);
+    group.add(rCab);
+
+    const rHangar = new THREE.Mesh(track(new THREE.BoxGeometry(46, 14, 54)), darkMetalMat);
+    rHangar.position.set(rap.x + 155, 6.86, rap.z + 75);
+    group.add(rHangar);
+
+    const halfL = rap.runwayLengthM / 2 - 40;
+    const edgeX = rap.runwayWidthM / 2 + 2;
+    for (let rz = -halfL; rz <= halfL; rz += 120) {
+      regEdgePositions.push({ x: rap.x - edgeX, z: rap.z + rz });
+      regEdgePositions.push({ x: rap.x + edgeX, z: rap.z + rz });
+    }
+  }
+
+  if (regEdgePositions.length > 0) {
+    const regEdgeInst = new THREE.InstancedMesh(edgeLightGeo, whiteEdgeMat, regEdgePositions.length);
+    regEdgePositions.forEach((ep, idx) => {
+      _dummy.position.set(ep.x, 0.35, ep.z);
+      _dummy.rotation.set(0, 0, 0);
+      _dummy.scale.set(1, 1, 1);
+      _dummy.updateMatrix();
+      regEdgeInst.setMatrixAt(idx, _dummy.matrix);
+    });
+    regEdgeInst.instanceMatrix.needsUpdate = true;
+    regEdgeInst.computeBoundingSphere();
+    group.add(regEdgeInst);
+  }
+
+  // 6C. Natural Clustered Brazilian Cities, Illuminated Skyscrapers, Waterfront & Organic Suburbs (60 FPS Instanced!)
+  const cityTex = track(createCityFacadeTexture(maxAnisotropy));
+  const cityEmissiveTex = track(createCityEmissiveTexture(maxAnisotropy));
+  const cityBuildingMat = track(
+    new THREE.MeshLambertMaterial({
+      map: cityTex,
+      emissiveMap: cityEmissiveTex,
+      emissive: new THREE.Color(0xffe8a3),
+      emissiveIntensity: 0.18,
+    })
+  );
+
+  // Curved / Intersecting Main Brazilian Avenues & Waterfront Boulevard
+  const roadMat = track(new THREE.MeshLambertMaterial({ color: 0x262c36 }));
+  const avenueList: [number, number, number, number][] = [
+    [1550, -300, 28, 8600],
+    [2250, -300, 22, 8200],
+    [1750, -1400, 2100, 24],
+    [1750, 800, 2100, 24],
+    [-1450, 0, 22, 9200],
+    [1400, 18500, 24, 5200],
+    [-1100, -19500, 22, 4600],
+  ];
+  for (const [rx, rz, rw, rl] of avenueList) {
+    const road = new THREE.Mesh(track(new THREE.PlaneGeometry(rw, rl)), roadMat);
+    road.rotation.x = -Math.PI / 2;
+    road.position.set(rx, -0.32, rz);
+    road.matrixAutoUpdate = false;
+    road.updateMatrix();
+    group.add(road);
+  }
+
+  // Glowing Streetlamp Orbs along Main Avenues (Single InstancedMesh)
+  const streetLampCoords: [number, number][] = [];
+  for (let lz = -4200; lz <= 3800; lz += 180) {
+    streetLampCoords.push([1534, lz], [1566, lz], [2236, lz], [-1464, lz]);
+  }
+  for (let lx = 750; lx <= 2750; lx += 180) {
+    streetLampCoords.push([lx, -1414], [lx, 814]);
+  }
+  const streetLampGeo = track(new THREE.SphereGeometry(1.6, 5, 5));
+  const streetLampMat = track(new THREE.MeshBasicMaterial({ color: 0xfde68a }));
+  const streetLampInst = new THREE.InstancedMesh(streetLampGeo, streetLampMat, streetLampCoords.length);
+  streetLampCoords.forEach(([lx, lz], idx) => {
+    _dummy.position.set(lx, 8.2, lz);
+    _dummy.rotation.set(0, 0, 0);
+    _dummy.scale.set(1, 1, 1);
+    _dummy.updateMatrix();
+    streetLampInst.setMatrixAt(idx, _dummy.matrix);
+  });
+  streetLampInst.instanceMatrix.needsUpdate = true;
+  streetLampInst.computeBoundingSphere();
+  streetLampInst.matrixAutoUpdate = false;
+  streetLampInst.updateMatrix();
+  group.add(streetLampInst);
+
+  // Organic Radial Urban Skyline (Tall Downtown Center tapering naturally outward!)
+  const towerPositions: { x: number; z: number; w: number; h: number; d: number; col: number; rot: number }[] = [];
+  const towerPalette = [0xdbeafe, 0xe2e8f0, 0xcbd5e1, 0xbfdbfe, 0xf1f5f9, 0xfef3c7];
+  const cityHubs = [
+    { cx: 1750, cz: -300, radius: 1350, count: 105, maxH: 135 },
+    { cx: 2350, cz: 1950, radius: 950, count: 40, maxH: 86 },
+    { cx: 1150, cz: 18400, radius: 950, count: 42, maxH: 92 },
+    { cx: -900, cz: -19500, radius: 750, count: 28, maxH: 68 },
+  ];
+
+  for (const hub of cityHubs) {
+    for (let i = 0; i < hub.count; i++) {
+      // Golden-angle organic spiral cluster distribution (ZERO unnatural grid lines!)
+      const angle = i * 2.39996 + (hub.cx % 7);
+      const frac = Math.sqrt((i + 0.5) / hub.count);
+      const dist = frac * hub.radius;
+      const gx = hub.cx + Math.cos(angle) * dist;
+      const gz = hub.cz + Math.sin(angle) * dist * 1.45;
+      if (Math.abs(gx) < 620 && Math.abs(gz) < 2300) continue;
+      if (Math.abs(gx - 1550) < 38 || Math.abs(gx - 2250) < 34) continue;
+      if (!stateConfig.hasCoast && Math.abs(gx - 3450) < 220) continue;
+
+      const falloff = 1 - frac * 0.62;
+      const h = Math.max(26, (34 + ((i * 47) % (hub.maxH - 28))) * falloff);
+      const w = 24 + ((i * 13) % 24);
+      const d = 24 + ((i * 19) % 24);
+      towerPositions.push({
+        x: gx,
+        z: gz,
+        w,
+        h,
+        d,
+        col: towerPalette[i % towerPalette.length],
+        rot: ((i * 29) % 12) * 0.26,
+      });
+    }
+  }
+
+  const skyscraperGeo = track(new THREE.BoxGeometry(1, 1, 1));
+  skyscraperGeo.translate(0, 0.5, 0);
+  const skyscraperInst = new THREE.InstancedMesh(skyscraperGeo, cityBuildingMat, towerPositions.length);
+  const crownInst = new THREE.InstancedMesh(skyscraperGeo, cityBuildingMat, towerPositions.length);
+  const rooftopBeaconGeo = track(new THREE.SphereGeometry(1.5, 5, 5));
+  const rooftopBeaconMat = track(new THREE.MeshBasicMaterial({ color: 0xef4444 }));
+  const rooftopBeaconInst = new THREE.InstancedMesh(rooftopBeaconGeo, rooftopBeaconMat, towerPositions.length);
+
+  let beaconCount = 0;
+  towerPositions.forEach((b, idx) => {
+    _dummy.position.set(b.x, -0.45, b.z);
+    _dummy.rotation.set(0, b.rot, 0);
+    _dummy.scale.set(b.w, b.h, b.d);
+    _dummy.updateMatrix();
+    skyscraperInst.setMatrixAt(idx, _dummy.matrix);
+    _tmpColor.setHex(b.col);
+    skyscraperInst.setColorAt(idx, _tmpColor);
+
+    const crownH = b.h * 0.2;
+    _dummy.position.set(b.x, b.h - 0.45, b.z);
+    _dummy.scale.set(b.w * 0.64, crownH, b.d * 0.64);
+    _dummy.updateMatrix();
+    crownInst.setMatrixAt(idx, _dummy.matrix);
+    crownInst.setColorAt(idx, _tmpColor);
+
+    if (b.h > 84) {
+      _dummy.position.set(b.x, b.h + crownH + 1.2, b.z);
+      _dummy.rotation.set(0, 0, 0);
+      _dummy.scale.set(1, 1, 1);
+      _dummy.updateMatrix();
+      rooftopBeaconInst.setMatrixAt(beaconCount++, _dummy.matrix);
+    }
+  });
+  skyscraperInst.instanceMatrix.needsUpdate = true;
+  crownInst.instanceMatrix.needsUpdate = true;
+  rooftopBeaconInst.count = beaconCount;
+  rooftopBeaconInst.instanceMatrix.needsUpdate = true;
+  if (skyscraperInst.instanceColor) skyscraperInst.instanceColor.needsUpdate = true;
+  if (crownInst.instanceColor) crownInst.instanceColor.needsUpdate = true;
+  skyscraperInst.computeBoundingSphere();
+  crownInst.computeBoundingSphere();
+  rooftopBeaconInst.computeBoundingSphere();
+  skyscraperInst.matrixAutoUpdate = false;
+  crownInst.matrixAutoUpdate = false;
+  rooftopBeaconInst.matrixAutoUpdate = false;
+  skyscraperInst.updateMatrix();
+  crownInst.updateMatrix();
+  rooftopBeaconInst.updateMatrix();
+  group.add(skyscraperInst, crownInst, rooftopBeaconInst);
+
+  // Mid-Rise Organic Brazilian Apartment Districts
+  const aptPositions: { x: number; z: number; w: number; h: number; d: number; col: number; rot: number }[] = [];
+  const aptPalette = [0xf8fafc, 0xe2e8f0, 0xfef3c7, 0xffedd5, 0xe0f2fe, 0xf1f5f9];
+  const aptHubs = [
+    { cx: 1820, cz: -300, rMin: 700, rMax: 2400, count: 165 },
+    { cx: -1650, cz: 0, rMin: 200, rMax: 1800, count: 115 },
+    { cx: 1100, cz: 18500, rMin: 500, rMax: 1600, count: 65 },
+  ];
+  for (const hub of aptHubs) {
+    for (let i = 0; i < hub.count; i++) {
+      const angle = i * 2.39996 + hub.cx * 0.01;
+      const r = hub.rMin + ((i * 73) % (hub.rMax - hub.rMin));
+      const gx = hub.cx + Math.cos(angle) * r * 0.78;
+      const gz = hub.cz + Math.sin(angle) * r * 1.45;
+      if (Math.abs(gx) < 560 && Math.abs(gz) < 2300) continue;
+      if (Math.abs(gx - 1550) < 35 || Math.abs(gx - 2250) < 32 || Math.abs(gx + 1450) < 32) continue;
+      if (!stateConfig.hasCoast && Math.abs(gx - 3450) < 210) continue;
+      const h = 11 + ((i * 19) % 19);
+      aptPositions.push({
+        x: gx,
+        z: gz,
+        w: 17 + (i % 12),
+        h,
+        d: 17 + ((i * 7) % 12),
+        col: aptPalette[i % aptPalette.length],
+        rot: ((i * 17) % 8) * 0.38,
+      });
+    }
+  }
+  const aptInst = new THREE.InstancedMesh(skyscraperGeo, cityBuildingMat, aptPositions.length);
+  aptPositions.forEach((b, idx) => {
+    _dummy.position.set(b.x, -0.45, b.z);
+    _dummy.rotation.set(0, b.rot, 0);
+    _dummy.scale.set(b.w, b.h, b.d);
+    _dummy.updateMatrix();
+    aptInst.setMatrixAt(idx, _dummy.matrix);
+    _tmpColor.setHex(b.col);
+    aptInst.setColorAt(idx, _tmpColor);
+  });
+  aptInst.instanceMatrix.needsUpdate = true;
+  if (aptInst.instanceColor) aptInst.instanceColor.needsUpdate = true;
+  aptInst.computeBoundingSphere();
+  aptInst.matrixAutoUpdate = false;
+  aptInst.updateMatrix();
+  group.add(aptInst);
+
+  // Organic Brazilian Neighborhood Houses with Warm Terracotta Roofs
+  const houseSpots: { x: number; z: number; rotY: number; wallCol: number; roofCol: number; scale: number }[] = [];
+  const wallPalette = [0xf8fafc, 0xfef3c7, 0xffedd5, 0xfecdd3, 0xe0f2fe, 0xe2e8f0];
+  const roofPalette = [0x9a3412, 0xb45309, 0xc2410c, 0x7c2d12, 0x475569];
+
+  const addNaturalSuburb = (cx: number, cz: number, rx: number, rz: number, count: number) => {
+    for (let i = 0; i < count; i++) {
+      const ang = i * 2.39996 + cx * 0.003;
+      const frac = Math.sqrt((i + 0.3) / count);
+      const hx = cx + Math.cos(ang) * frac * rx;
+      const hz = cz + Math.sin(ang) * frac * rz;
+      if (Math.abs(hx) < 520 && Math.abs(hz) < 2200) continue;
+      if (Math.abs(hx + 1450) < 28 || Math.abs(hx - 1550) < 30) continue;
+      if (!stateConfig.hasCoast && Math.abs(hx - 3450) < 200) continue;
+      const idx = houseSpots.length;
+      houseSpots.push({
+        x: hx,
+        z: hz,
+        rotY: ang + Math.PI * 0.5,
+        wallCol: wallPalette[idx % wallPalette.length],
+        roofCol: roofPalette[idx % roofPalette.length],
+        scale: 0.88 + ((idx * 7) % 5) * 0.09,
+      });
+    }
+  };
+
+  addNaturalSuburb(-1680, 200, 1150, 4200, 320);
+  addNaturalSuburb(1950, 3400, 1150, 2000, 220);
+  addNaturalSuburb(-10400, -14000, 750, 1400, 90);
+  addNaturalSuburb(1050, 18600, 850, 1900, 120);
+  addNaturalSuburb(-850, -19600, 650, 1500, 85);
+
+  const houseWallGeo = track(new THREE.BoxGeometry(10, 4.6, 12));
+  houseWallGeo.translate(0, 2.3, 0);
+  const houseRoofGeo = track(new THREE.ConeGeometry(8.6, 3.4, 4));
+  houseRoofGeo.rotateY(Math.PI / 4);
+  houseRoofGeo.translate(0, 6.3, 0);
+
+  const houseWallMat = track(new THREE.MeshLambertMaterial({ color: 0xffffff }));
+  const houseRoofMat = track(new THREE.MeshLambertMaterial({ color: 0xffffff }));
+  const houseWallsInst = new THREE.InstancedMesh(houseWallGeo, houseWallMat, houseSpots.length);
+  const houseRoofsInst = new THREE.InstancedMesh(houseRoofGeo, houseRoofMat, houseSpots.length);
+
+  houseSpots.forEach((h, idx) => {
+    _dummy.position.set(h.x, -0.45, h.z);
+    _dummy.rotation.set(0, h.rotY, 0);
+    _dummy.scale.set(h.scale, h.scale, h.scale);
+    _dummy.updateMatrix();
+    houseWallsInst.setMatrixAt(idx, _dummy.matrix);
+    houseRoofsInst.setMatrixAt(idx, _dummy.matrix);
+    _tmpColor.setHex(h.wallCol);
+    houseWallsInst.setColorAt(idx, _tmpColor);
+    _tmpColor.setHex(h.roofCol);
+    houseRoofsInst.setColorAt(idx, _tmpColor);
+  });
+  houseWallsInst.instanceMatrix.needsUpdate = true;
+  houseRoofsInst.instanceMatrix.needsUpdate = true;
+  if (houseWallsInst.instanceColor) houseWallsInst.instanceColor.needsUpdate = true;
+  if (houseRoofsInst.instanceColor) houseRoofsInst.instanceColor.needsUpdate = true;
+  houseWallsInst.computeBoundingSphere();
+  houseRoofsInst.computeBoundingSphere();
+  houseWallsInst.matrixAutoUpdate = false;
+  houseRoofsInst.matrixAutoUpdate = false;
+  houseWallsInst.updateMatrix();
+  houseRoofsInst.updateMatrix();
+  group.add(houseWallsInst, houseRoofsInst);
+
+  const windsockGroup = new THREE.Group();
+  windsockGroup.position.set(-48, -0.45, -1350);
+  const pole = new THREE.Mesh(track(new THREE.CylinderGeometry(0.14, 0.18, 8, 6)), concreteMat);
+  pole.position.y = 4;
+  windsockGroup.add(pole);
+
+  const windsockPivot = new THREE.Group();
+  windsockPivot.position.y = 7.8;
+  const coneGeo = track(new THREE.ConeGeometry(0.65, 3.8, 8, 1, true));
+  coneGeo.rotateX(Math.PI / 2);
+  coneGeo.translate(0, 0, 1.9);
+  const windsockCone = new THREE.Mesh(
+    coneGeo,
+    track(new THREE.MeshLambertMaterial({ color: 0xf97316, side: THREE.DoubleSide }))
+  );
+  windsockPivot.add(windsockCone);
+  windsockGroup.add(windsockPivot);
+  group.add(windsockGroup);
+
+  // 7. 3D Boarding Stairs & Articulated Human Passengers/Crew
+  const boardingGroup = new THREE.Group();
+  boardingGroup.position.set(-14, 0, -1445);
+  group.add(boardingGroup);
+
+  const stairMat = track(new THREE.MeshLambertMaterial({ color: 0xe2e8f0 }));
+  const railMat = track(new THREE.MeshLambertMaterial({ color: 0xf59e0b }));
+  const rampBase = new THREE.Mesh(track(new THREE.BoxGeometry(10, 0.4, 2.2)), stairMat);
+  rampBase.position.set(5, 1.8, 0);
+  rampBase.rotation.z = 0.35;
+  boardingGroup.add(rampBase);
+
+  const rampRail = new THREE.Mesh(track(new THREE.BoxGeometry(10, 0.8, 0.1)), railMat);
+  rampRail.position.set(5, 2.5, 1.05);
+  rampRail.rotation.z = 0.35;
+  boardingGroup.add(rampRail);
+
+  const boardingPeople: BoardingPersonRig[] = [];
+  const skinTones = [0xf1c27d, 0xe0ac69, 0xc68642, 0x8d5524, 0xffdbac, 0xd49664];
+  const hairTones = [0x1c1917, 0x451a03, 0x78350f, 0x0f172a, 0x92400e, 0x374151];
+  const jacketColors = [0x0f172a, 0x0f766e, 0x1e3a8a, 0x7c2d12, 0x334155, 0xd97706];
+  const pantColors = [0x0f172a, 0x1e293b, 0x334155, 0x1e3a5f, 0x1c1917, 0x1e293b];
+
+  const headGeo = track(new THREE.SphereGeometry(0.118, 12, 10));
+  const hairGeo = track(new THREE.SphereGeometry(0.125, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56));
+  const neckGeo = track(new THREE.CylinderGeometry(0.048, 0.056, 0.11, 8));
+  const torsoGeo = track(new THREE.CapsuleGeometry(0.135, 0.30, 6, 12));
+  const hipGeo = track(new THREE.SphereGeometry(0.135, 10, 8));
+  const armLimbGeo = track(new THREE.CapsuleGeometry(0.044, 0.36, 4, 8));
+  const handGeo = track(new THREE.SphereGeometry(0.042, 7, 7));
+  const legLimbGeo = track(new THREE.CapsuleGeometry(0.062, 0.48, 5, 10));
+  const shoeGeo = track(new THREE.CapsuleGeometry(0.055, 0.11, 4, 8));
+  shoeGeo.rotateX(Math.PI / 2);
+  const capDomeGeo = track(new THREE.SphereGeometry(0.128, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.44));
+  const capVisorGeo = track(new THREE.CylinderGeometry(0.13, 0.13, 0.025, 10, 1, false, -0.65, 1.3));
+  const darkMat = track(new THREE.MeshLambertMaterial({ color: 0x0f172a }));
+  const shirtWhiteMat = track(new THREE.MeshLambertMaterial({ color: 0xf8fafc }));
+
+  for (let p = 0; p < 6; p++) {
+    const pGroup = new THREE.Group();
+    const isPilot = p === 0;
+    const isGroundCrew = p === 5;
+    const pSkinMat = track(new THREE.MeshLambertMaterial({ color: skinTones[p] }));
+    const pHairMat = track(new THREE.MeshLambertMaterial({ color: hairTones[p] }));
+    const coatMat = track(new THREE.MeshLambertMaterial({ color: jacketColors[p] }));
+    const pPantsMat = track(new THREE.MeshLambertMaterial({ color: pantColors[p] }));
+
+    // Contoured human torso & hips
+    const torso = new THREE.Mesh(torsoGeo, isPilot ? darkMat : coatMat);
+    torso.scale.set(1.18, 1.0, 0.74);
+    torso.position.y = 1.12;
+    pGroup.add(torso);
+
+    // Subtle white collar shirt V-detail on pilot/passengers
+    if (isPilot) {
+      const collar = new THREE.Mesh(neckGeo, shirtWhiteMat);
+      collar.scale.set(1.25, 0.65, 1.25);
+      collar.position.set(0, 1.40, 0.02);
+      pGroup.add(collar);
+    }
+
+    const hips = new THREE.Mesh(hipGeo, pPantsMat);
+    hips.scale.set(1.08, 0.68, 0.76);
+    hips.position.y = 0.84;
+    pGroup.add(hips);
+
+    // Neck + sculpted head + hair/cap
+    const neck = new THREE.Mesh(neckGeo, pSkinMat);
+    neck.position.y = 1.47;
+    pGroup.add(neck);
+
+    const head = new THREE.Mesh(headGeo, pSkinMat);
+    head.scale.set(0.95, 1.08, 1.0);
+    head.position.y = 1.61;
+    pGroup.add(head);
+
+    if (isPilot || isGroundCrew) {
+      const capColor = isPilot ? darkMat : coatMat;
+      const capDome = new THREE.Mesh(capDomeGeo, capColor);
+      capDome.position.set(0, 1.635, -0.005);
+      capDome.rotation.x = -0.15;
+      pGroup.add(capDome);
+
+      const visor = new THREE.Mesh(capVisorGeo, darkMat);
+      visor.position.set(0, 1.635, 0.055);
+      visor.rotation.x = 0.14;
+      pGroup.add(visor);
+    } else {
+      const hair = new THREE.Mesh(hairGeo, pHairMat);
+      hair.position.set(0, 1.625, -0.015);
+      hair.rotation.x = -0.28;
+      pGroup.add(hair);
+    }
+
+    // Articulated arms pivoting at shoulders (X = ±0.195)
+    const buildArm = (side: -1 | 1) => {
+      const pivot = new THREE.Group();
+      pivot.position.set(side * 0.195, 1.35, 0);
+      const sleeve = new THREE.Mesh(armLimbGeo, isPilot ? darkMat : coatMat);
+      sleeve.position.y = -0.22;
+      pivot.add(sleeve);
+      const hand = new THREE.Mesh(handGeo, pSkinMat);
+      hand.position.y = -0.45;
+      pivot.add(hand);
+      pGroup.add(pivot);
+      return pivot;
+    };
+    const leftArm = buildArm(-1);
+    const rightArm = buildArm(1);
+
+    // Articulated legs + shoes pivoting at hips (X = ±0.088)
+    const buildLeg = (side: -1 | 1) => {
+      const pivot = new THREE.Group();
+      pivot.position.set(side * 0.088, 0.78, 0);
+      const leg = new THREE.Mesh(legLimbGeo, pPantsMat);
+      leg.position.y = -0.34;
+      pivot.add(leg);
+      const shoe = new THREE.Mesh(shoeGeo, darkMat);
+      shoe.position.set(0, -0.71, 0.045);
+      pivot.add(shoe);
+      pGroup.add(pivot);
+      return pivot;
+    };
+    const leftLeg = buildLeg(-1);
+    const rightLeg = buildLeg(1);
+
+    // Subtle height variation per person (0.94..1.05) & face forward (+X up ramp)
+    const hScale = 0.94 + (p % 4) * 0.035;
+    pGroup.scale.setScalar(hScale);
+    pGroup.rotation.y = Math.PI / 2;
+    boardingGroup.add(pGroup);
+    boardingPeople.push({
+      group: pGroup,
+      leftLeg,
+      rightLeg,
+      leftArm,
+      rightArm,
+      phase: p * 1.15,
+      speed: 0.24,
+    });
+  }
+
+  // 8. 60-FPS Volumetric Cumulus Cloud Sprites (28 Curated Clusters, FrontSide only)
+  const cloudTex = track(createCloudAlphaTexture(CUMULUS_CLOUD_URL));
+  const cloudMat = track(
+    new THREE.MeshBasicMaterial({
+      map: cloudTex,
+      transparent: true,
+      alphaTest: 0.05,
+      opacity: 0.9,
+      depthWrite: false,
+      side: THREE.FrontSide,
+    })
+  );
+  const cloudGeo = track(new THREE.PlaneGeometry(1, 1));
+  const cloudSprites = new THREE.InstancedMesh(cloudGeo, cloudMat, CLOUD_COUNT);
+  const cloudOffsets: { x: number; y: number; z: number; sx: number; sy: number }[] = [];
+
+  for (let i = 0; i < CLOUD_COUNT; i++) {
+    const cx = ((i * 7919) % 24000) - 12000;
+    const cz = ((i * 6271) % 24000) - 12000;
+    const cy = 1250 + (i % 5) * 180;
+    const sx = 680 + (i % 4) * 220;
+    const sy = sx * (0.45 + (i % 3) * 0.06);
+    cloudOffsets.push({ x: cx, y: cy, z: cz, sx, sy });
+    _dummy.position.set(cx, cy, cz);
+    _dummy.scale.set(sx, sy, 1);
+    _dummy.updateMatrix();
+    cloudSprites.setMatrixAt(i, _dummy.matrix);
+  }
+  cloudSprites.instanceMatrix.needsUpdate = true;
+  cloudSprites.computeBoundingSphere();
+  cloudSprites.frustumCulled = false;
+  group.add(cloudSprites);
+
+  // 9. Rain / Snow Particles
+  const precipGeo = track(new THREE.BufferGeometry());
+  const precipPos = new Float32Array(PRECIP_COUNT * 3);
+  for (let i = 0; i < PRECIP_COUNT; i++) {
+    precipPos[i * 3] = (Math.random() - 0.5) * 160;
+    precipPos[i * 3 + 1] = (Math.random() - 0.5) * 80;
+    precipPos[i * 3 + 2] = (Math.random() - 0.5) * 160;
+  }
+  precipGeo.setAttribute('position', new THREE.BufferAttribute(precipPos, 3));
+  const precipMat = track(
+    new THREE.PointsMaterial({
+      color: 0xcbd5e1,
+      size: 0.55,
+      transparent: true,
+      opacity: 0.65,
+      depthWrite: false,
+    })
+  );
+  const precipPoints = new THREE.Points(precipGeo, precipMat);
+  precipPoints.frustumCulled = false;
+  scene.add(precipPoints);
+
+  const dispose = () => {
+    for (const d of disposables) d.dispose();
+  };
+
+  return {
+    group,
+    skyDome,
+    skyShaderMat,
+    sunLight,
+    hemiLight,
+    sunDisc,
+    runwayMat,
+    cityBuildingMat,
+    streetLampMat,
+    rooftopBeaconMat,
+    towerRadar,
+    windsockPivot,
+    windsockCone,
+    papi18Mats,
+    papi36Mats,
+    alsfStrobes,
+    cloudSprites,
+    cloudMat,
+    cloudOffsets,
+    lastCloudCamQuat: new THREE.Quaternion(),
+    lastCloudBaseOffset: -99999,
+    lastSunUpdatePos: new THREE.Vector3(99999, 99999, 99999),
+    precipPoints,
+    precipMat,
+    precipGeo,
+    lightningLight,
+    boardingGroup,
+    boardingPeople,
+    isSoftwareGl,
+    isMobileViewport,
+    dispose,
+  };
+}
+
+export function updateAirportWorld(
+  world: WorldRig,
+  scene: THREE.Scene,
+  camera: THREE.Camera,
+  weather: WeatherState,
+  aircraftPos: THREE.Vector3,
+  isParkedAtStart: boolean,
+  elapsed: number,
+  dt: number
+) {
+  world.skyDome.position.copy(camera.position);
+
+  const hour = weather.timeOfDayHours;
+  const sunAngle = ((hour - 6) / 12) * Math.PI;
+  const sunElev = Math.sin(sunAngle);
+  const sunHoriz = Math.cos(sunAngle);
+
+  _sunDir.set(sunHoriz * 0.72, sunElev, -0.45).normalize();
+  world.skyShaderMat.uniforms.uSunDir.value.copy(_sunDir);
+
+  const maxShadowAlt = world.isMobileViewport ? 110 : 320;
+  world.sunLight.castShadow = !world.isSoftwareGl && aircraftPos.y < maxShadowAlt;
+  if (world.sunLight.castShadow && world.lastSunUpdatePos.distanceToSquared(aircraftPos) > 64) {
+    world.lastSunUpdatePos.copy(aircraftPos);
+    world.sunLight.position.set(
+      aircraftPos.x + sunHoriz * 200,
+      Math.max(22, sunElev * 220),
+      aircraftPos.z + 80
+    );
+    world.sunLight.target.position.copy(aircraftPos);
+  }
+
+  world.sunDisc.position.set(
+    aircraftPos.x + _sunDir.x * 16000,
+    _sunDir.y * 16000,
+    aircraftPos.z + _sunDir.z * 16000
+  );
+  world.sunDisc.visible = sunElev > -0.1;
+
+  const stormDarken = weather.precipitation === 'STORM' ? 0.65 : weather.cloudCoverage * 0.25;
+  const topCol = world.skyShaderMat.uniforms.uTopColor.value as THREE.Color;
+  const horCol = world.skyShaderMat.uniforms.uHorizonColor.value as THREE.Color;
+
+  if (sunElev > 0.25) {
+    topCol.copy(_skyDayTop);
+    horCol.copy(_skyDayHorizon);
+    _tmpColor.copy(_fogDay);
+    world.skyShaderMat.uniforms.uNightFactor.value = 0;
+  } else if (sunElev > -0.08) {
+    const t = THREE.MathUtils.clamp((sunElev + 0.08) / 0.33, 0, 1);
+    topCol.copy(_skyDuskTop).lerp(_skyDayTop, t);
+    horCol.copy(_skyDuskHorizon).lerp(_skyDayHorizon, t);
+    _tmpColor.copy(_fogDusk).lerp(_fogDay, t);
+    world.skyShaderMat.uniforms.uNightFactor.value = (1 - t) * 0.35;
+  } else {
+    const t = THREE.MathUtils.clamp((sunElev + 0.35) / 0.27, 0, 1);
+    topCol.copy(_skyNightTop).lerp(_skyDuskTop, t);
+    horCol.copy(_skyNightHorizon).lerp(_skyDuskHorizon, t);
+    _tmpColor.copy(_fogNight).lerp(_fogDusk, t);
+    world.skyShaderMat.uniforms.uNightFactor.value = 1 - t * 0.65;
+  }
+
+  topCol.lerp(_skyStormTint, stormDarken);
+  horCol.lerp(_skyStormTint, stormDarken);
+  _tmpColor.lerp(_fogStorm, stormDarken);
+  world.skyShaderMat.uniforms.uCloudMix.value = THREE.MathUtils.clamp(0.35 + weather.cloudCoverage * 0.6, 0.2, 0.88);
+
+  scene.background = _tmpColor;
+
+  const fogDensity = THREE.MathUtils.clamp(1.8 / Math.max(220, weather.visibilityM), 0.000032, 0.011);
+  if (!(scene.fog instanceof THREE.FogExp2)) {
+    scene.fog = new THREE.FogExp2(_tmpColor.getHex(), fogDensity);
+  } else {
+    scene.fog.color.copy(_tmpColor);
+    scene.fog.density = fogDensity;
+  }
+
+  const dayFactor = THREE.MathUtils.clamp((sunElev + 0.15) / 0.65, 0, 1);
+  world.sunLight.intensity = dayFactor * (1.95 - stormDarken * 1.1);
+  world.hemiLight.intensity = 0.36 + dayFactor * 0.65;
+  world.sunLight.color.setHex(sunElev < 0.22 ? 0xffb370 : 0xfff6e5);
+
+  // Illuminate skyscraper windows, avenues & rooftop beacons dynamically at dusk/night
+  const cityGlow = THREE.MathUtils.clamp(1.15 - dayFactor * 0.95, 0.16, 1.15);
+  world.cityBuildingMat.emissiveIntensity = cityGlow;
+  world.streetLampMat.color.setHex(dayFactor < 0.55 ? 0xfef08a : 0x94a3b8);
+  const beaconOn = (elapsed % 1.4) < 0.5;
+  world.rooftopBeaconMat.color.setHex(beaconOn ? 0xff2a2a : 0x450a0a);
+
+  world.towerRadar.rotation.y += dt * 1.4;
+  const windToRad = ((weather.windDirectionDeg + 180) * Math.PI) / 180;
+  world.windsockPivot.rotation.y = -windToRad;
+  const droop = THREE.MathUtils.clamp(1 - weather.windSpeedKt / 22, 0.05, 0.85);
+  world.windsockCone.rotation.x = droop * 0.9 + Math.sin(elapsed * 7) * 0.06;
+
+  const activeStrobe = Math.floor(elapsed * 14) % world.alsfStrobes.length;
+  for (let i = 0; i < world.alsfStrobes.length; i++) {
+    const m = world.alsfStrobes[i].material as THREE.MeshBasicMaterial;
+    m.color.setHex(i === world.alsfStrobes.length - 1 - activeStrobe ? 0xffffff : 0x334155);
+  }
+
+  const updatePapi = (aimZ: number, approachFromNorth: boolean, mats: THREE.MeshBasicMaterial[]) => {
+    const distM = approachFromNorth ? aimZ - aircraftPos.z : aircraftPos.z - aimZ;
+    const angleDeg = distM > 60 ? (Math.atan2(aircraftPos.y, distM) * 180) / Math.PI : 3.0;
+    const thresholds = [2.5, 2.85, 3.15, 3.5];
+    for (let i = 0; i < 4; i++) {
+      mats[i].color.setHex(angleDeg > thresholds[i] ? 0xf8fafc : 0xef4444);
+    }
+  };
+  updatePapi(AIRPORT_INFO.rwy18AimPointZ, true, world.papi18Mats);
+  updatePapi(AIRPORT_INFO.rwy36AimPointZ, false, world.papi36Mats);
+
+  // Billboarded Cumulus Clouds (lazy update when camera rotates > 2° or ceiling shifts)
+  const cloudBaseOffset = Math.max(250, weather.cloudCeilingFt * 0.3048) - 1250;
+  world.cloudSprites.visible = weather.cloudCoverage > 0.08;
+  world.cloudMat.opacity = THREE.MathUtils.clamp(weather.cloudCoverage * 0.92, 0.25, 0.92);
+  world.cloudMat.color.copy(horCol).lerp(_skyDayHorizon, 0.45);
+  if (world.cloudSprites.visible) {
+    const quatChanged = world.lastCloudCamQuat.angleTo(camera.quaternion) > 0.035;
+    const altChanged = Math.abs(world.lastCloudBaseOffset - cloudBaseOffset) > 12;
+    if (quatChanged || altChanged) {
+      world.lastCloudCamQuat.copy(camera.quaternion);
+      world.lastCloudBaseOffset = cloudBaseOffset;
+      const visibleCount = Math.max(8, Math.floor(CLOUD_COUNT * Math.min(1, weather.cloudCoverage + 0.2)));
+      world.cloudSprites.count = visibleCount;
+      for (let i = 0; i < visibleCount; i++) {
+        const c = world.cloudOffsets[i];
+        _dummy.position.set(c.x, c.y + cloudBaseOffset, c.z);
+        _dummy.quaternion.copy(camera.quaternion);
+        _dummy.scale.set(c.sx, c.sy, 1);
+        _dummy.updateMatrix();
+        world.cloudSprites.setMatrixAt(i, _dummy.matrix);
+      }
+      world.cloudSprites.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  world.boardingGroup.visible = isParkedAtStart;
+  if (isParkedAtStart) {
+    for (const p of world.boardingPeople) {
+      const t = (elapsed * p.speed + p.phase) % 1;
+      const walkX = t * 9.5;
+      const stride = Math.sin(elapsed * 7.2 + p.phase);
+      const walkY = Math.max(0, (walkX - 0.5) * 0.36) + Math.abs(stride) * 0.035;
+      p.group.position.set(walkX, walkY, (p.phase % 0.6) - 0.25);
+      p.leftLeg.rotation.x = stride * 0.42;
+      p.rightLeg.rotation.x = -stride * 0.42;
+      p.leftArm.rotation.x = -stride * 0.34;
+      p.rightArm.rotation.x = stride * 0.34;
+    }
+  }
+
+  const showPrecip = weather.precipitation !== 'NONE' && weather.precipitationIntensity > 0.05;
+  world.precipPoints.visible = showPrecip;
+  if (showPrecip) {
+    const isSnow = weather.precipitation === 'SNOW';
+    world.precipMat.size = isSnow ? 0.9 : 0.42;
+    world.precipMat.color.setHex(isSnow ? 0xf8fafc : 0x93c5fd);
+    world.precipMat.opacity = THREE.MathUtils.clamp(weather.precipitationIntensity * 0.85, 0.2, 0.85);
+    world.precipPoints.position.copy(aircraftPos);
+
+    const pAttr = world.precipGeo.attributes.position as THREE.BufferAttribute;
+    const fallSpeed = isSnow ? 8 : 38;
+    for (let i = 0; i < PRECIP_COUNT; i++) {
+      let py = pAttr.getY(i) - fallSpeed * dt;
+      if (py < -40) py = 40;
+      pAttr.setY(i, py);
+    }
+    pAttr.needsUpdate = true;
+  }
+
+  if (weather.precipitation === 'STORM' && Math.sin(elapsed * 17.3) * Math.cos(elapsed * 7.1) > 0.975) {
+    world.lightningLight.intensity = 450000;
+    world.lightningLight.position.set(aircraftPos.x + (Math.random() - 0.5) * 1500, 1200, aircraftPos.z - 800);
+  } else {
+    world.lightningLight.intensity *= 0.72;
+  }
+}
