@@ -21,6 +21,14 @@ import satMetroGroundUrl from '../assets/images/sat_brazil_metro_ground_17964266
 import satTropicalTerrainUrl from '../assets/images/sat_tropical_terrain_1796426668585.jpg';
 import satRockCliffUrl from '../assets/images/sat_rock_cliff_1796426669134.jpg';
 import satValleyTerrainUrl from '../assets/images/aerial_valley_terrain_1796312252578.jpg';
+import satAmazonUrl from '../assets/images/sat_amazon_river_biome_1796427741763.jpg';
+import satCerradoUrl from '../assets/images/sat_cerrado_savanna_biome_1796427742891.jpg';
+import satCoastalShoreUrl from '../assets/images/sat_coastal_bay_shore_1796427742120.jpg';
+import satSuburbUrl from '../assets/images/sat_suburb_terracotta_1796427743716.jpg';
+import satHighlandsUrl from '../assets/images/sat_highlands_valley_1796427743485.jpg';
+import satTerrainReliefBumpUrl from '../assets/images/sat_terrain_relief_bump_1796427800000.jpg';
+import satUrbanReliefBumpUrl from '../assets/images/sat_urban_relief_bump_1796427800001.jpg';
+import satBiomeCanopyBumpUrl from '../assets/images/sat_biome_canopy_bump_1796427800002.jpg';
 
 export interface BoardingPersonRig {
   group: THREE.Group;
@@ -258,6 +266,22 @@ export function buildAirportWorld(
     t.anisotropy = maxAnisotropy;
     return t;
   };
+  const loadBumpTex = (url: string) => {
+    const t = track(
+      texLoader.load(url, (loaded) => {
+        loaded.colorSpace = THREE.NoColorSpace;
+        loaded.wrapS = THREE.RepeatWrapping;
+        loaded.wrapT = THREE.RepeatWrapping;
+        loaded.anisotropy = maxAnisotropy;
+        loaded.needsUpdate = true;
+      })
+    );
+    t.colorSpace = THREE.NoColorSpace;
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = maxAnisotropy;
+    return t;
+  };
 
   // 1. Atmospheric Shader Sky Dome + High-Altitude Cloud Panorama
   const skyTex = track(
@@ -357,17 +381,32 @@ export function buildAirportWorld(
   lightningLight.position.set(0, 1800, -1000);
   scene.add(lightningLight);
 
-  // 3. Multi-Layer Satellite Orthoimagery + Micro Grass + Granite Slope Terrain PBR Shader
+  // 3. Multi-Layer Regional 2K Satellite Orthoimagery + Coastal + Suburb + PBR Relief Bump Shader
+  const biomeMacroUrl =
+    stateConfig.biome === 'AMAZON'
+      ? satAmazonUrl
+      : stateConfig.biome === 'CERRADO' || stateConfig.biome === 'CAATINGA'
+      ? satCerradoUrl
+      : stateConfig.biome === 'SOUTH_HIGHLANDS'
+      ? satHighlandsUrl
+      : satTropicalTerrainUrl;
+
   const grassTex = track(createGrassTerrainTexture(maxAnisotropy));
-  const satMacroTex = loadSatTex(satTropicalTerrainUrl);
+  const satMacroTex = loadSatTex(biomeMacroUrl);
   const satValleyTex = loadSatTex(satValleyTerrainUrl);
   const satMetroTex = loadSatTex(satMetroGroundUrl);
+  const satSuburbTex = loadSatTex(satSuburbUrl);
+  const satCoastTex = loadSatTex(satCoastalShoreUrl);
   const satRockTex = loadSatTex(satRockCliffUrl);
+  const terrainReliefBumpTex = loadBumpTex(satTerrainReliefBumpUrl);
+  const urbanReliefBumpTex = loadBumpTex(satUrbanReliefBumpUrl);
 
   const groundMat = track(
     new THREE.MeshStandardMaterial({
       color: 0xffffff,
       vertexColors: true,
+      bumpMap: terrainReliefBumpTex,
+      bumpScale: 0.45,
       roughness: 0.90,
       metalness: 0.02,
       envMapIntensity: 0.35,
@@ -379,7 +418,11 @@ export function buildAirportWorld(
     shader.uniforms.uSatMacroTex = { value: satMacroTex };
     shader.uniforms.uSatValleyTex = { value: satValleyTex };
     shader.uniforms.uSatMetroTex = { value: satMetroTex };
+    shader.uniforms.uSatSuburbTex = { value: satSuburbTex };
+    shader.uniforms.uSatCoastTex = { value: satCoastTex };
     shader.uniforms.uSatRockTex = { value: satRockTex };
+    shader.uniforms.uSatUrbanBumpTex = { value: urbanReliefBumpTex };
+    shader.uniforms.uHasCoast = { value: stateConfig.hasCoast ? 1.0 : 0.0 };
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -403,7 +446,11 @@ export function buildAirportWorld(
          uniform sampler2D uSatMacroTex;
          uniform sampler2D uSatValleyTex;
          uniform sampler2D uSatMetroTex;
+         uniform sampler2D uSatSuburbTex;
+         uniform sampler2D uSatCoastTex;
          uniform sampler2D uSatRockTex;
+         uniform sampler2D uSatUrbanBumpTex;
+         uniform float uHasCoast;
          varying vec3 vTerrainWorldPos;
          varying vec3 vTerrainWorldNormal;`
       )
@@ -413,7 +460,7 @@ export function buildAirportWorld(
          vec2 wp = vTerrainWorldPos.xz;
          float camDist = length(cameraPosition - vTerrainWorldPos);
 
-         // Multi-scale satellite terrain blend (zero artificial checkerboard!)
+         // Multi-scale regional Brazilian biome satellite blend (2K orthoimagery)
          vec3 satNear = texture2D(uSatMacroTex, wp * (1.0 / 1280.0)).rgb;
          vec3 satFar  = texture2D(uSatValleyTex, wp * (1.0 / 4100.0) + vec2(0.31, 0.17)).rgb;
          vec3 grassMicro = texture2D(uGrassTex, wp * (1.0 / 34.0)).rgb;
@@ -421,20 +468,31 @@ export function buildAirportWorld(
          float microFade = 1.0 - smoothstep(140.0, 920.0, camDist);
          vec3 biomeBase = mix(mix(satNear, satFar, 0.34), grassMicro * 1.15, microFade * 0.42);
 
-         // Brazilian metropolitan satellite ground beneath downtown & suburban hubs
+         // Coastal sand beaches, rocky shoals & tropical bay shoreline (coastal states)
+         float coastBelt = uHasCoast * smoothstep(6300.0, 7700.0, wp.x) * (1.0 - smoothstep(9350.0, 9950.0, wp.x));
+         vec3 satCoast = texture2D(uSatCoastTex, wp * (1.0 / 760.0)).rgb;
+         biomeBase = mix(biomeBase, satCoast * 1.14, clamp(coastBelt, 0.0, 1.0) * 0.88);
+
+         // Brazilian metropolitan core + outer terracotta suburban ring
          float dMain = length((wp - vec2(1750.0, -300.0)) * vec2(1.0, 0.62));
          float dWest = length((wp - vec2(-1650.0, 0.0)) * vec2(1.0, 0.55));
          float dSouth = length((wp - vec2(1150.0, 18400.0)) * vec2(1.0, 0.72));
          float dNorth = length((wp - vec2(-900.0, -19500.0)) * vec2(1.0, 0.75));
          float hubDist = min(min(dMain, dWest), min(dSouth, dNorth));
-         float metroMask = 1.0 - smoothstep(1150.0, 2600.0, hubDist);
 
-         // Keep the airport grass strip clean around Runway 18/36
          float runwayClear = smoothstep(320.0, 620.0, abs(wp.x)) + smoothstep(1900.0, 2400.0, abs(wp.y));
-         metroMask *= clamp(runwayClear, 0.0, 1.0);
+         float clearMask = clamp(runwayClear, 0.0, 1.0);
+
+         float metroMask = (1.0 - smoothstep(820.0, 1480.0, hubDist)) * clearMask;
+         float suburbMask = smoothstep(720.0, 1280.0, hubDist) * (1.0 - smoothstep(1950.0, 2950.0, hubDist)) * clearMask;
 
          vec3 satMetro = texture2D(uSatMetroTex, wp * (1.0 / 540.0)).rgb;
-         vec3 earthCol = mix(biomeBase, satMetro * 1.24, metroMask * 0.88);
+         vec3 satSuburb = texture2D(uSatSuburbTex, wp * (1.0 / 480.0)).rgb;
+         float urbanRelief = texture2D(uSatUrbanBumpTex, wp * (1.0 / 540.0)).r;
+         float streetAo = mix(1.0, 0.80 + urbanRelief * 0.32, clamp(metroMask + suburbMask, 0.0, 1.0));
+
+         vec3 earthCol = mix(biomeBase, satSuburb * 1.18, suburbMask * 0.86);
+         earthCol = mix(earthCol, satMetro * 1.24, metroMask * 0.90) * streetAo;
 
          // Slope-aware & high-altitude granite mountain cliff rock
          float slope = 1.0 - clamp(vTerrainWorldNormal.y, 0.0, 1.0);
@@ -443,8 +501,8 @@ export function buildAirportWorld(
          vec3 satRock = texture2D(uSatRockTex, wp * (1.0 / 260.0)).rgb;
          earthCol = mix(earthCol, satRock * 1.28, cliffMask * 0.85);
 
-         // Neutralize heavy tint inside urban satellite zones so roads & roofs stay crisp natural grey/terracotta
-         vec3 neutralBias = mix(vec3(1.0), vec3(1.18), metroMask);
+         // Neutralize heavy tint inside urban & suburban satellite zones so roads & roofs stay crisp natural grey/terracotta
+         vec3 neutralBias = mix(vec3(1.0), vec3(1.18), clamp(metroMask + suburbMask * 0.75, 0.0, 1.0));
          diffuseColor.rgb *= earthCol * neutralBias;`
       );
   };
@@ -454,6 +512,7 @@ export function buildAirportWorld(
   const terrainGeo = track(new THREE.PlaneGeometry(2, 2, segs, segs));
   terrainGeo.rotateX(-Math.PI / 2);
   const posAttr = terrainGeo.attributes.position as THREE.BufferAttribute;
+  const uvAttr = terrainGeo.attributes.uv as THREE.BufferAttribute;
   const colors = new Float32Array(posAttr.count * 3);
 
   const colValley = new THREE.Color(stateConfig.valleyColorHex).lerp(new THREE.Color(0xffffff), 0.36);
@@ -471,6 +530,7 @@ export function buildAirportWorld(
     const h = terrainHeightAt(vx, vz);
 
     posAttr.setXYZ(i, vx, h, vz);
+    uvAttr.setXY(i, vx / 520, vz / 520);
 
     if (stateConfig.hasCoast && h < -0.5) {
       tmpV.copy(colSand);
@@ -489,6 +549,7 @@ export function buildAirportWorld(
     colors[i * 3 + 1] = tmpV.g;
     colors[i * 3 + 2] = tmpV.b;
   }
+  uvAttr.needsUpdate = true;
   terrainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   terrainGeo.computeVertexNormals();
 
@@ -665,10 +726,13 @@ export function buildAirportWorld(
   const forestScale = stateConfig.forestDensity;
   const leafTex = track(createLeafCanopyTexture(maxAnisotropy));
   const barkTex = track(createTreeBarkTexture(maxAnisotropy));
+  const canopyBumpTex = loadBumpTex(satBiomeCanopyBumpUrl);
 
   const leafCrownMat = track(
     new THREE.MeshStandardMaterial({
       map: leafTex,
+      bumpMap: canopyBumpTex,
+      bumpScale: 0.28,
       alphaTest: 0.38,
       side: THREE.DoubleSide,
       color: 0xffffff,

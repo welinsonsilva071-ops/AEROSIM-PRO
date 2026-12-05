@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import pbrRunwayAsphaltUrl from '../assets/images/pbr_runway_asphalt_1796426669172.jpg';
 import pbrCityFacadeUrl from '../assets/images/pbr_city_facade_1796426668352.jpg';
+import satAirportApronUrl from '../assets/images/sat_airport_apron_concrete_1796427743526.jpg';
 
 function configureColorTex(tex: THREE.Texture, maxAnisotropy: number, repeat = false): THREE.Texture {
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -161,15 +162,15 @@ export function createRunwaySurfaceMaps(maxAnisotropy: number): {
   asphaltBumpMap: THREE.CanvasTexture;
 } {
   const tarmacCanvas = document.createElement('canvas');
-  tarmacCanvas.width = 512;
-  tarmacCanvas.height = 512;
+  tarmacCanvas.width = 1024;
+  tarmacCanvas.height = 1024;
   const tCtx = tarmacCanvas.getContext('2d')!;
   tCtx.fillStyle = '#363d47';
-  tCtx.fillRect(0, 0, 512, 512);
-  for (let i = 0; i < 6000; i++) {
-    const v = 42 + (i % 24);
+  tCtx.fillRect(0, 0, 1024, 1024);
+  for (let i = 0; i < 14000; i++) {
+    const v = 46 + (i % 24);
     tCtx.fillStyle = `rgb(${v},${v + 2},${v + 4})`;
-    tCtx.fillRect((i * 71) % 512, (i * 113) % 512, 2, 2);
+    tCtx.fillRect((i * 137) % 1024, (i * 223) % 1024, 2, 2);
   }
   const tarmacMap = new THREE.CanvasTexture(tarmacCanvas);
   configureColorTex(tarmacMap, maxAnisotropy, true);
@@ -188,29 +189,35 @@ export function createRunwaySurfaceMaps(maxAnisotropy: number): {
   const asphaltBumpMap = new THREE.CanvasTexture(bumpCanvas);
   configureDataTex(asphaltBumpMap, maxAnisotropy, true);
 
+  const apronImg = new Image();
+  apronImg.onload = () => {
+    const sx = Math.floor(apronImg.width * 0.06);
+    const sy = Math.floor(apronImg.height * 0.06);
+    const sw = Math.floor(apronImg.width * 0.88);
+    const sh = Math.floor(apronImg.height * 0.88);
+    tCtx.drawImage(apronImg, sx, sy, sw, sh, 0, 0, 1024, 1024);
+    tCtx.strokeStyle = 'rgba(15, 23, 42, 0.28)';
+    tCtx.lineWidth = 2;
+    for (let g = 0; g < 1024; g += 128) {
+      tCtx.beginPath();
+      tCtx.moveTo(g, 0);
+      tCtx.lineTo(g, 1024);
+      tCtx.moveTo(0, g);
+      tCtx.lineTo(1024, g);
+      tCtx.stroke();
+    }
+    tCtx.fillStyle = 'rgba(42, 50, 62, 0.18)';
+    tCtx.fillRect(0, 0, 1024, 1024);
+    tarmacMap.needsUpdate = true;
+  };
+  apronImg.src = satAirportApronUrl;
+
   const img = new Image();
   img.onload = () => {
     const sx = Math.floor(img.width * 0.25);
     const sy = Math.floor(img.height * 0.25);
     const sw = Math.floor(img.width * 0.72);
     const sh = Math.floor(img.height * 0.72);
-
-    tCtx.drawImage(img, sx, sy, sw, sh, 0, 0, 512, 512);
-    // Apron concrete slab joints
-    tCtx.strokeStyle = 'rgba(15, 23, 42, 0.35)';
-    tCtx.lineWidth = 2;
-    for (let g = 0; g < 512; g += 64) {
-      tCtx.beginPath();
-      tCtx.moveTo(g, 0);
-      tCtx.lineTo(g, 512);
-      tCtx.moveTo(0, g);
-      tCtx.lineTo(512, g);
-      tCtx.stroke();
-    }
-    tCtx.fillStyle = 'rgba(72, 82, 95, 0.24)';
-    tCtx.fillRect(0, 0, 512, 512);
-    tarmacMap.needsUpdate = true;
-
     bCtx.drawImage(img, sx, sy, sw, sh, 0, 0, 512, 512);
     asphaltBumpMap.needsUpdate = true;
   };
